@@ -14,20 +14,12 @@ router.get('/', async (req, res) => {
             
             if (user.scores && user.scores.length > 0) {
                 user.scores.forEach(s => {
-                    // Try percentage first, then calculate
-                    let pct = 0;
-                    if (s.percentage !== undefined && s.percentage !== null) {
-                        pct = s.percentage;
-                    } else if (s.totalQuestions > 0) {
-                        pct = Math.round((s.score / s.totalQuestions) * 100);
-                    }
-                    totalPct += pct;
+                    totalPct += (s.percentage || s.score || 0);
                     count++;
                 });
             }
             
             const avgScore = count > 0 ? Math.round(totalPct / count) : 0;
-            
             const firstName = (user.fullName || 'User').split(' ')[0];
             
             return {
@@ -45,9 +37,9 @@ router.get('/', async (req, res) => {
         .sort((a, b) => b.averageScore - a.averageScore)
         .slice(0, 50);
 
-        console.log('Leaderboard:', leaderboard.length, 'students');
+        console.log('LEADERBOARD: ' + leaderboard.length + ' students ranked');
         if (leaderboard.length > 0) {
-            console.log('Top:', leaderboard[0].displayName, leaderboard[0].averageScore + '%');
+            console.log('Top: ' + leaderboard[0].displayName + ' - ' + leaderboard[0].averageScore + '%');
         }
 
         res.json({ leaderboard });
