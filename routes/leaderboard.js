@@ -21,7 +21,6 @@ router.get('/', async (req, res) => {
             
             return {
                 displayName: firstName.substring(0, 2).toLowerCase() + '****',
-                fullName: user.fullName,
                 faculty: user.faculty || '',
                 department: user.department || '',
                 level: user.level || '100',
@@ -29,20 +28,11 @@ router.get('/', async (req, res) => {
                 averageScore: avgScore,
                 joinedDate: user.createdAt
             };
-        })
-        .filter(u => u.examsTaken > 0)
-        .sort((a, b) => b.averageScore - a.averageScore)
-        .slice(0, 50);
-
-        console.log('LEADERBOARD:', leaderboard.length, 'students');
-        if (leaderboard.length > 0) {
-            console.log('Top:', leaderboard[0].displayName, leaderboard[0].averageScore + '%');
-        }
+        }).filter(u => u.examsTaken > 0).sort((a, b) => b.averageScore - a.averageScore).slice(0, 50);
 
         res.json({ leaderboard });
     } catch (error) {
-        console.error('Leaderboard error:', error);
-        res.status(500).json({ error: 'Failed to fetch leaderboard' });
+        res.status(500).json({ error: 'Failed' });
     }
 });
 
