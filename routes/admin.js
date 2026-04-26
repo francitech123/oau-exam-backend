@@ -49,14 +49,10 @@ router.get('/questions/:courseCode/:mode', async (req, res) => {
 // Add single question
 router.post('/questions', async (req, res) => {
     try {
-        const { courseCode, mode, text, options, correctOption, hint, explanation, difficulty } = req.body;
+        const { courseCode, mode, text, options, correctOption, hint, explanation } = req.body;
 
         if (!courseCode || !mode || !text || !options || correctOption === undefined) {
-            return res.status(400).json({ error: 'Missing required fields: courseCode, mode, text, options, correctOption' });
-        }
-
-        if (!Array.isArray(options) || options.length !== 4) {
-            return res.status(400).json({ error: 'Options must be an array of 4' });
+            return res.status(400).json({ error: 'Missing required fields' });
         }
 
         const question = await Question.create({
@@ -67,13 +63,12 @@ router.post('/questions', async (req, res) => {
             correctOption,
             hint: hint || '',
             explanation: explanation || '',
-            difficulty: difficulty || 'medium',
             createdBy: req.user._id,
             isApproved: true,
             isActive: true
         });
 
-        console.log(`✅ Question added to ${courseCode}: ${text.substring(0, 50)}...`);
+        console.log(`✅ Question added to ${courseCode}`);
 
         // Notify users about new question
         try {
@@ -90,7 +85,7 @@ router.post('/questions', async (req, res) => {
         res.status(201).json({ success: true, question });
     } catch (error) {
         console.error('Add question error:', error);
-        res.status(500).json({ error: 'Failed to add question: ' + error.message });
+        res.status(500).json({ error: 'Failed to add question' });
     }
 });
 
@@ -105,26 +100,17 @@ router.post('/questions/bulk', async (req, res) => {
 
         let added = 0;
         let failed = 0;
-        const errors = [];
 
-        for (let i = 0; i < questions.length; i++) {
-            const q = questions[i];
+        for (const q of questions) {
             try {
-                if (!q.courseCode || !q.text || !q.options || q.correctOption === undefined) {
-                    failed++;
-                    errors.push(`Question ${i + 1}: Missing required fields`);
-                    continue;
-                }
-
                 await Question.create({
-                    courseCode: q.courseCode.trim(),
+                    courseCode: q.courseCode,
                     mode: q.mode || 'exam',
-                    text: q.text.trim(),
-                    options: Array.isArray(q.options) ? q.options.map(o => o.trim()) : q.options,
+                    text: q.text,
+                    options: q.options,
                     correctOption: q.correctOption,
                     hint: q.hint || '',
                     explanation: q.explanation || '',
-                    difficulty: q.difficulty || 'medium',
                     createdBy: req.user._id,
                     isApproved: true,
                     isActive: true
@@ -132,19 +118,11 @@ router.post('/questions/bulk', async (req, res) => {
                 added++;
             } catch (e) {
                 failed++;
-                errors.push(`Question ${i + 1}: ${e.message}`);
             }
         }
 
         console.log(`📝 Bulk add: ${added} added, ${failed} failed`);
-
-        res.status(201).json({
-            success: true,
-            added,
-            failed,
-            total: questions.length,
-            errors: errors.length > 0 ? errors : undefined
-        });
+        res.status(201).json({ success: true, added, failed, total: questions.length });
     } catch (error) {
         console.error('Bulk add error:', error);
         res.status(500).json({ error: 'Failed to process bulk questions' });
@@ -159,22 +137,10 @@ router.delete('/questions/:id', async (req, res) => {
             return res.status(404).json({ error: 'Question not found' });
         }
         console.log(`🗑️ Question deleted from ${question.courseCode}`);
-        res.json({ success: true, message: 'Question deleted successfully' });
+        res.json({ success: true, message: 'Question deleted' });
     } catch (error) {
         console.error('Delete question error:', error);
         res.status(500).json({ error: 'Failed to delete question' });
-    }
-});
-
-// Delete all questions for a course
-router.delete('/questions/course/:courseCode', async (req, res) => {
-    try {
-        const result = await Question.deleteMany({ courseCode: req.params.courseCode });
-        console.log(`🗑️ Deleted ${result.deletedCount} questions from ${req.params.courseCode}`);
-        res.json({ success: true, deletedCount: result.deletedCount });
-    } catch (error) {
-        console.error('Delete course questions error:', error);
-        res.status(500).json({ error: 'Failed to delete questions' });
     }
 });
 
@@ -191,7 +157,7 @@ router.get('/courses', async (req, res) => {
     }
 });
 
-// Add single course
+// Add course
 router.post('/courses', async (req, res) => {
     try {
         const { code, name, faculty, semester, level } = req.body;
@@ -202,14 +168,7 @@ router.post('/courses', async (req, res) => {
 
         const course = await Course.findOneAndUpdate(
             { code: code.trim() },
-            {
-                code: code.trim(),
-                name: name.trim(),
-                faculty: faculty.trim(),
-                semester: semester || 'first',
-                level: level || '100',
-                isActive: true
-            },
+            { code: code.trim(), name: name.trim(), faculty: faculty.trim(), semester: semester || 'first', level: level || '100', isActive: true },
             { upsert: true, new: true }
         );
 
@@ -306,14 +265,14 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'URP 102', name: 'Regional Planning', faculty: 'Environmental Design and Management', semester: 'second', level: '100' },
             { code: 'QSV 101', name: 'Quantity Surveying', faculty: 'Environmental Design and Management', semester: 'first', level: '100' },
             { code: 'QSV 102', name: 'Construction Technology', faculty: 'Environmental Design and Management', semester: 'second', level: '100' },
-            // Basic Medical Sciences
+            // Basic Medical
             { code: 'ANA 101', name: 'Human Anatomy', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
             { code: 'ANA 102', name: 'Gross Anatomy', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
             { code: 'PHS 101', name: 'Physiology', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
             { code: 'PHS 102', name: 'Systems Physiology', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
             { code: 'BCH 101', name: 'Biochemistry', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
             { code: 'BCH 102', name: 'Metabolism', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
-            // Clinical Sciences
+            // Clinical
             { code: 'MED 101', name: 'Intro to Medicine', faculty: 'Clinical Sciences', semester: 'first', level: '100' },
             { code: 'MED 102', name: 'Clinical Methods', faculty: 'Clinical Sciences', semester: 'second', level: '100' },
             { code: 'SUR 101', name: 'Principles of Surgery', faculty: 'Clinical Sciences', semester: 'first', level: '100' },
@@ -331,18 +290,14 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'STA 111', name: 'Intro to Statistics I', faculty: 'Computing', semester: 'first', level: '100' },
             { code: 'STA 112', name: 'Intro to Statistics II', faculty: 'Computing', semester: 'second', level: '100' },
             { code: 'STA 121', name: 'Statistical Methods I', faculty: 'Computing', semester: 'first', level: '100' },
-            // GST (All Faculties)
+            // GST
             { code: 'GST 111', name: 'Use of English I', faculty: 'All', semester: 'first', level: '100' },
             { code: 'GST 112', name: 'Use of English II', faculty: 'All', semester: 'second', level: '100' }
         ];
 
         let count = 0;
         for (const course of allCourses) {
-            await Course.findOneAndUpdate(
-                { code: course.code },
-                course,
-                { upsert: true, new: true }
-            );
+            await Course.findOneAndUpdate({ code: course.code }, course, { upsert: true, new: true });
             count++;
         }
 
@@ -356,7 +311,7 @@ router.post('/seed-courses', async (req, res) => {
 
 // ==================== USERS ====================
 
-// Get all users (with profile pictures)
+// Get all users with profile pictures
 router.get('/users', async (req, res) => {
     try {
         const users = await User.find()
@@ -372,6 +327,7 @@ router.get('/users', async (req, res) => {
             department: u.department,
             level: u.level,
             profilePicture: u.profilePicture || null,
+            hasProfilePicture: !!u.profilePicture,
             isAdmin: u.isAdmin || false,
             examsTaken: u.examsTaken || 0,
             testsTaken: u.testsTaken || 0,
@@ -380,8 +336,7 @@ router.get('/users', async (req, res) => {
             scoresCount: (u.scores || []).length,
             achievementsCount: (u.achievements || []).length,
             lastActive: u.lastActive,
-            createdAt: u.createdAt,
-            hasProfilePicture: !!u.profilePicture
+            createdAt: u.createdAt
         }));
 
         res.json({ success: true, users: formattedUsers });
@@ -391,70 +346,32 @@ router.get('/users', async (req, res) => {
     }
 });
 
-// Get single user detail
-router.get('/users/:id', async (req, res) => {
-    try {
-        const user = await User.findById(req.params.id)
-            .select('-password -securityAnswer');
-
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-
-        res.json({ success: true, user });
-    } catch (error) {
-        console.error('Get user error:', error);
-        res.status(500).json({ error: 'Failed to fetch user' });
-    }
-});
-
 // Delete user and ALL their data
 router.delete('/users/:id', async (req, res) => {
     try {
         const userId = req.params.id;
-
-        // Find user first
         const user = await User.findById(userId);
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
+        if (!user) return res.status(404).json({ error: 'User not found' });
 
         const username = user.username;
 
-        // Delete all user's notifications
-        const deletedNotifs = await Notification.deleteMany({ user: userId });
-        console.log(`🗑️ Deleted ${deletedNotifs.deletedCount} notifications for ${username}`);
-
-        // Delete questions created by user
-        const deletedQuestions = await Question.deleteMany({ createdBy: userId });
-        console.log(`🗑️ Deleted ${deletedQuestions.deletedCount} questions by ${username}`);
-
-        // Delete the user
+        await Notification.deleteMany({ user: userId });
+        await Question.deleteMany({ createdBy: userId });
         await User.findByIdAndDelete(userId);
 
-        console.log(`🗑️ User permanently deleted: ${username} (${user.fullName})`);
-
-        res.json({
-            success: true,
-            message: `User "${username}" and all their data deleted permanently`,
-            deletedData: {
-                notifications: deletedNotifs.deletedCount,
-                questions: deletedQuestions.deletedCount
-            }
-        });
+        console.log(`🗑️ User deleted: ${username}`);
+        res.json({ success: true, message: `User "${username}" deleted permanently` });
     } catch (error) {
         console.error('Delete user error:', error);
         res.status(500).json({ error: 'Failed to delete user' });
     }
 });
 
-// Clear user's exam history only
+// Clear user's exam history
 router.delete('/users/:id/scores', async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
+        if (!user) return res.status(404).json({ error: 'User not found' });
 
         user.scores = [];
         user.examsTaken = 0;
@@ -463,9 +380,8 @@ router.delete('/users/:id/scores', async (req, res) => {
         await user.save();
 
         console.log(`🗑️ Cleared scores for ${user.username}`);
-        res.json({ success: true, message: `Cleared all exam history for ${user.username}` });
+        res.json({ success: true, message: `Cleared exam history for ${user.username}` });
     } catch (error) {
-        console.error('Clear scores error:', error);
         res.status(500).json({ error: 'Failed to clear scores' });
     }
 });
@@ -474,17 +390,14 @@ router.delete('/users/:id/scores', async (req, res) => {
 router.put('/users/:id/toggle-admin', async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
+        if (!user) return res.status(404).json({ error: 'User not found' });
 
         user.isAdmin = !user.isAdmin;
         await user.save();
 
-        console.log(`👑 Admin status toggled for ${user.username}: ${user.isAdmin}`);
+        console.log(`👑 Admin toggled for ${user.username}: ${user.isAdmin}`);
         res.json({ success: true, isAdmin: user.isAdmin, message: `${user.username} is now ${user.isAdmin ? 'Admin' : 'User'}` });
     } catch (error) {
-        console.error('Toggle admin error:', error);
         res.status(500).json({ error: 'Failed to toggle admin' });
     }
 });
@@ -497,16 +410,15 @@ router.post('/notifications/test', async (req, res) => {
         const { title, message, type } = req.body;
         const notification = await Notification.create({
             user: req.user._id,
-            title: title || '🧪 Test Notification',
-            message: message || 'This is a test notification to verify the system works.',
-            type: type || 'success'
+            title: title || 'Test Notification',
+            message: message || 'This is a test.',
+            type: type || 'info'
         });
-
-        console.log(`✅ Test notification sent to ${req.user.username}`);
+        console.log('✅ Test notification sent');
         res.status(201).json({ success: true, notification });
     } catch (error) {
         console.error('Test notification error:', error);
-        res.status(500).json({ error: 'Failed to send test notification' });
+        res.status(500).json({ error: 'Failed to send notification' });
     }
 });
 
@@ -523,7 +435,7 @@ router.post('/notifications/global', async (req, res) => {
             link: link || null
         });
 
-        console.log(`🌍 Global notification sent: "${title}"`);
+        console.log('🌍 Global notification sent:', title);
         res.status(201).json({
             success: true,
             notification,
@@ -532,31 +444,6 @@ router.post('/notifications/global', async (req, res) => {
     } catch (error) {
         console.error('Global notification error:', error);
         res.status(500).json({ error: 'Failed to send global notification' });
-    }
-});
-
-// Get all notifications (admin view)
-router.get('/notifications/all', async (req, res) => {
-    try {
-        const notifications = await Notification.find()
-            .populate('user', 'fullName username')
-            .sort({ createdAt: -1 })
-            .limit(100);
-
-        res.json({ success: true, notifications });
-    } catch (error) {
-        console.error('Get all notifications error:', error);
-        res.status(500).json({ error: 'Failed to fetch notifications' });
-    }
-});
-
-// Delete a notification
-router.delete('/notifications/:id', async (req, res) => {
-    try {
-        await Notification.findByIdAndDelete(req.params.id);
-        res.json({ success: true, message: 'Notification deleted' });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to delete notification' });
     }
 });
 
