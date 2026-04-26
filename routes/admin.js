@@ -1,27 +1,41 @@
 const express = require('express');
+const router = express.Router();
 const Question = require('../models/Question');
 const Course = require('../models/Course');
+const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/auth');
-
-const router = express.Router();
 
 // All routes require authentication
 router.use(protect);
 
-// ==================== TEST ROUTE ====================
-router.get('/test', (req, res) => {
-    res.json({ message: 'Admin routes working!', user: req.user.fullName });
+// ==================== STATS ====================
+router.get('/stats', async (req, res) => {
+    try {
+        const totalUsers = await User.countDocuments();
+        const totalQuestions = await Question.countDocuments();
+        const totalCourses = await Course.countDocuments();
+        const totalNotifications = await Notification.countDocuments();
+
+        res.json({
+            totalUsers,
+            totalQuestions,
+            totalCourses,
+            totalNotifications
+        });
+    } catch (error) {
+        console.error('Stats error:', error);
+        res.status(500).json({ error: 'Failed to fetch stats' });
+    }
 });
 
-// ==================== QUESTION MANAGEMENT ====================
+// ==================== QUESTIONS ====================
 
 // Get questions for a course
 router.get('/questions/:courseCode/:mode', async (req, res) => {
     try {
         const { courseCode, mode } = req.params;
         const questions = await Question.find({ courseCode, mode })
-            .populate('createdBy', 'fullName')
             .sort({ createdAt: -1 });
         res.json({ questions });
     } catch (error) {
@@ -33,8 +47,8 @@ router.get('/questions/:courseCode/:mode', async (req, res) => {
 // Add single question
 router.post('/questions', async (req, res) => {
     try {
-        const { courseCode, mode, text, options, correctOption, hint, explanation, difficulty } = req.body;
-        
+        const { courseCode, mode, text, options, correctOption, hint, explanation } = req.body;
+
         if (!courseCode || !mode || !text || !options || correctOption === undefined) {
             return res.status(400).json({ error: 'Missing required fields' });
         }
@@ -47,19 +61,12 @@ router.post('/questions', async (req, res) => {
             correctOption,
             hint: hint || '',
             explanation: explanation || '',
-            difficulty: difficulty || 'medium',
             createdBy: req.user._id,
             isApproved: true,
             isActive: true
         });
 
-        // Notify users about new question
-        await Notification.create({
-            isGlobal: true,
-            title: '📚 New Question Added',
-            message: `A new question has been added to ${courseCode} (${mode} mode). Check it out!`,
-            type: 'update'
-        });
+        console.log('✅ Question added:', courseCode, '-', text.substring(0, 50));
 
         res.status(201).json({ success: true, question });
     } catch (error) {
@@ -72,28 +79,42 @@ router.post('/questions', async (req, res) => {
 router.post('/questions/bulk', async (req, res) => {
     try {
         const { questions } = req.body;
-        
+
         if (!Array.isArray(questions)) {
             return res.status(400).json({ error: 'Questions must be an array' });
         }
 
         let added = 0;
+        let failed = 0;
+
         for (const q of questions) {
-            await Question.create({
-                courseCode: q.courseCode,
-                mode: q.mode,
-                text: q.text,
-                options: q.options,
-                correctOption: q.correctOption,
-                hint: q.hint || '',
-                explanation: q.explanation || '',
-                createdBy: req.user._id,
-                isApproved: true
-            });
-            added++;
+            try {
+                await Question.create({
+                    courseCode: q.courseCode,
+                    mode: q.mode || 'exam',
+                    text: q.text,
+                    options: q.options,
+                    correctOption: q.correctOption,
+                    hint: q.hint || '',
+                    explanation: q.explanation || '',
+                    createdBy: req.user._id,
+                    isApproved: true,
+                    isActive: true
+                });
+                added++;
+            } catch (e) {
+                failed++;
+            }
         }
 
-        res.status(201).json({ success: true, added, total: questions.length });
+        console.log(`✅ Bulk added: ${added} questions (${failed} failed)`);
+
+        res.status(201).json({
+            success: true,
+            added,
+            failed,
+            total: questions.length
+        });
     } catch (error) {
         console.error('Bulk add error:', error);
         res.status(500).json({ error: 'Failed to add questions' });
@@ -103,7 +124,11 @@ router.post('/questions/bulk', async (req, res) => {
 // Delete question
 router.delete('/questions/:id', async (req, res) => {
     try {
-        await Question.findByIdAndDelete(req.params.id);
+        const question = await Question.findByIdAndDelete(req.params.id);
+        if (!question) {
+            return res.status(404).json({ error: 'Question not found' });
+        }
+        console.log('🗑️ Question deleted:', req.params.id);
         res.json({ success: true, message: 'Question deleted' });
     } catch (error) {
         console.error('Delete question error:', error);
@@ -111,7 +136,7 @@ router.delete('/questions/:id', async (req, res) => {
     }
 });
 
-// ==================== COURSE MANAGEMENT ====================
+// ==================== COURSES ====================
 
 // Get all courses
 router.get('/courses', async (req, res) => {
@@ -124,26 +149,51 @@ router.get('/courses', async (req, res) => {
     }
 });
 
-// Update course config
-router.put('/courses/:code', async (req, res) => {
+// Add single course
+router.post('/courses', async (req, res) => {
     try {
-        const { code } = req.params;
-        const { config } = req.body;
-        
+        const { code, name, faculty, semester, level } = req.body;
+
+        if (!code || !name || !faculty) {
+            return res.status(400).json({ error: 'Code, name, and faculty are required' });
+        }
+
         const course = await Course.findOneAndUpdate(
             { code },
-            { config },
-            { new: true, upsert: true }
+            {
+                code,
+                name,
+                faculty,
+                semester: semester || 'first',
+                level: level || '100'
+            },
+            { upsert: true, new: true }
         );
-        
-        res.json({ success: true, course });
+
+        console.log('✅ Course saved:', code);
+        res.status(201).json({ success: true, course });
     } catch (error) {
-        console.error('Update course error:', error);
-        res.status(500).json({ error: 'Failed to update course' });
+        console.error('Add course error:', error);
+        res.status(500).json({ error: 'Failed to add course' });
     }
 });
 
-// ==================== SEED ALL 72 COURSES ====================
+// Delete course
+router.delete('/courses/:code', async (req, res) => {
+    try {
+        const course = await Course.findOneAndDelete({ code: req.params.code });
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found' });
+        }
+        console.log('🗑️ Course deleted:', req.params.code);
+        res.json({ success: true, message: 'Course deleted' });
+    } catch (error) {
+        console.error('Delete course error:', error);
+        res.status(500).json({ error: 'Failed to delete course' });
+    }
+});
+
+// Seed all 72 courses
 router.post('/seed-courses', async (req, res) => {
     try {
         const allCourses = [
@@ -249,91 +299,89 @@ router.post('/seed-courses', async (req, res) => {
             count++;
         }
 
-        res.json({ 
-            success: true, 
-            message: `${count} courses seeded successfully`,
-            timestamp: new Date().toISOString()
-        });
+        console.log(`✅ Seeded ${count} courses`);
+        res.json({ success: true, message: `${count} courses seeded successfully` });
     } catch (error) {
         console.error('Seed courses error:', error);
         res.status(500).json({ error: 'Failed to seed courses' });
     }
 });
 
-// ==================== NOTIFICATION MANAGEMENT ====================
+// ==================== USERS ====================
 
-// Send test notification to self
-router.post('/notifications/test', async (req, res) => {
-    try {
-        const { title, message, type } = req.body;
-        
-        const notification = await Notification.create({
-            user: req.user._id,
-            title: title || 'Test Notification',
-            message: message || 'This is a test notification.',
-            type: type || 'info'
-        });
-
-        res.status(201).json({ success: true, notification });
-    } catch (error) {
-        console.error('Test notification error:', error);
-        res.status(500).json({ error: 'Failed to send notification' });
-    }
-});
-
-// Send global notification to all users
-router.post('/notifications/global', async (req, res) => {
-    try {
-        const { title, message, type, link } = req.body;
-        
-        const notification = await Notification.create({
-            isGlobal: true,
-            title: title || 'Announcement',
-            message: message || 'New update available!',
-            type: type || 'update',
-            link
-        });
-
-        res.status(201).json({ 
-            success: true, 
-            message: 'Global notification sent to all users',
-            notification 
-        });
-    } catch (error) {
-        console.error('Global notification error:', error);
-        res.status(500).json({ error: 'Failed to send notification' });
-    }
-});
-
-// ==================== USER MANAGEMENT ====================
+// Get all users
 router.get('/users', async (req, res) => {
     try {
-        const users = await require('../models/User').find()
+        const users = await User.find()
             .select('-password -securityAnswer')
             .sort({ createdAt: -1 });
         res.json({ users });
     } catch (error) {
+        console.error('Get users error:', error);
         res.status(500).json({ error: 'Failed to fetch users' });
     }
 });
 
-// ==================== STATS ====================
-router.get('/stats', async (req, res) => {
+// Delete user and all their data
+router.delete('/users/:id', async (req, res) => {
     try {
-        const User = require('../models/User');
-        const totalUsers = await User.countDocuments();
-        const totalQuestions = await Question.countDocuments();
-        const totalCourses = await Course.countDocuments();
-        const totalNotifications = await Notification.countDocuments();
-        
-        res.json({
-            totalUsers,
-            totalQuestions,
-            totalCourses,
-            totalNotifications
-        });
+        const userId = req.params.id;
+
+        // Delete user's notifications
+        await Notification.deleteMany({ user: userId });
+
+        // Delete user's questions (if they created any)
+        await Question.deleteMany({ createdBy: userId });
+
+        // Delete user
+        const user = await User.findByIdAndDelete(userId);
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        console.log(`🗑️ User deleted: ${user.username} (${user.fullName})`);
+        res.json({ success: true, message: `User ${user.username} deleted permanently` });
     } catch (error) {
-        res.status(500).json({ error: 'Failed to fetch stats' });
+        console.error('Delete user error:', error);
+        res.status(500).json({ error: 'Failed to delete user' });
+    }
+});
+
+// ==================== NOTIFICATIONS ====================
+
+// Create test notification for self
+router.post('/notifications/test', async (req, res) => {
+    try {
+        const { title, message, type } = req.body;
+        const notification = await Notification.create({
+            user: req.user._id,
+            title: title || 'Test Notification',
+            message: message || 'This is a test.',
+            type: type || 'info'
+        });
+        res.status(201).json({ success: true, notification });
+    } catch (error) {
+        console.error('Test notification error:', error);
+        res.status(500).json({ error: 'Failed to create notification' });
+    }
+});
+
+// Create global notification for all users
+router.post('/notifications/global', async (req, res) => {
+    try {
+        const { title, message, type, link } = req.body;
+        const notification = await Notification.create({
+            isGlobal: true,
+            title: title || 'Announcement',
+            message: message || 'New update!',
+            type: type || 'update',
+            link: link || null
+        });
+        console.log('🌍 Global notification created');
+        res.status(201).json({ success: true, notification, message: 'Sent to all users' });
+    } catch (error) {
+        console.error('Global notification error:', error);
+        res.status(500).json({ error: 'Failed to create notification' });
     }
 });
 
