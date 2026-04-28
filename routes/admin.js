@@ -6,280 +6,484 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/auth');
 
-// ==================== PUBLIC ROUTES (No Auth Needed) ====================
+// ==================== PUBLIC ROUTES ====================
 
-// Get questions for a course - PUBLIC (so exam files can access)
+// Get questions for a course - PUBLIC
 router.get('/questions/:courseCode/:mode', async (req, res) => {
     try {
         const { courseCode, mode } = req.params;
+        const course = await Course.findOne({ code: courseCode });
+        
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found' });
+        }
+
+        // Get limit from course settings based on mode
+        const limit = mode === 'test' 
+            ? course.testSettings.numberOfQuestions 
+            : course.examSettings.numberOfQuestions;
+
         const questions = await Question.find({ courseCode, mode, isActive: true })
             .select('-createdBy -__v')
+            .limit(limit)
             .sort({ createdAt: -1 });
-        res.json({ success: true, questions });
+
+        res.json({ 
+            success: true, 
+            questions,
+            courseSettings: {
+                mode,
+                totalAvailable: await Question.countDocuments({ courseCode, mode, isActive: true }),
+                required: limit,
+                timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit
+            }
+        });
     } catch (error) {
         console.error('Get questions error:', error);
         res.status(500).json({ error: 'Failed to fetch questions' });
     }
 });
 
-// Check question count for a course - PUBLIC
-router.get('/questions/check/:courseCode', async (req, res) => {
+// Get course settings - PUBLIC (for exam page to load timer)
+router.get('/course-settings/:courseCode', async (req, res) => {
     try {
-        const count = await Question.countDocuments({ courseCode: req.params.courseCode });
-        const sample = await Question.findOne({ courseCode: req.params.courseCode });
-        res.json({ 
-            courseCode: req.params.courseCode,
-            totalQuestions: count,
-            sampleQuestion: sample ? sample.text : null
+        const course = await Course.findOne({ code: req.params.courseCode });
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found' });
+        }
+        res.json({
+            success: true,
+            course: {
+                code: course.code,
+                name: course.name,
+                mode: course.mode,
+                testSettings: course.testSettings,
+                examSettings: course.examSettings
+            }
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
     }
 });
 
-// ==================== PROTECTED ROUTES (Auth Required) ====================
+// ==================== PROTECTED ROUTES (Admin Only) ====================
 router.use(protect);
 
-// Add single question
-router.post('/questions', async (req, res) => {
-    try {
-        const { courseCode, mode, text, options, correctOption, hint, explanation } = req.body;
-        if (!courseCode || !mode || !text || !options || correctOption === undefined) {
-            return res.status(400).json({ error: 'Missing required fields' });
-        }
-        const question = await Question.create({
-            courseCode: courseCode.trim(), mode, text: text.trim(),
-            options: options.map(o => o.trim()), correctOption,
-            hint: hint || '', explanation: explanation || '',
-            createdBy: req.user._id, isApproved: true, isActive: true
-        });
-        console.log(`✅ Question added to ${courseCode}`);
-        res.status(201).json({ success: true, question });
-    } catch (error) {
-        console.error('Add question error:', error);
-        res.status(500).json({ error: 'Failed to add question' });
-    }
-});
+// ============ COURSE MANAGEMENT (with new settings) ============
 
-// Bulk add questions
-router.post('/questions/bulk', async (req, res) => {
-    try {
-        const { questions } = req.body;
-        if (!Array.isArray(questions)) return res.status(400).json({ error: 'Must be array' });
-        let added = 0, failed = 0;
-        for (const q of questions) {
-            try {
-                await Question.create({
-                    courseCode: q.courseCode, mode: q.mode || 'exam', text: q.text,
-                    options: q.options, correctOption: q.correctOption,
-                    hint: q.hint || '', explanation: q.explanation || '',
-                    createdBy: req.user._id, isApproved: true, isActive: true
-                });
-                added++;
-            } catch(e) { failed++; }
-        }
-        console.log(`📝 Bulk: ${added} added, ${failed} failed`);
-        res.status(201).json({ success: true, added, failed, total: questions.length });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to process' });
-    }
-});
-
-// Delete question
-router.delete('/questions/:id', async (req, res) => {
-    try {
-        await Question.findByIdAndDelete(req.params.id);
-        res.json({ success: true, message: 'Deleted' });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed to delete' });
-    }
-});
-
-// Get courses
+// Get all courses with settings
 router.get('/courses', async (req, res) => {
     try {
         const courses = await Course.find().sort({ faculty: 1, code: 1 });
-        res.json({ success: true, courses });
+        
+        // Enrich with question counts
+        const enrichedCourses = await Promise.all(courses.map(async (course) => {
+            const testCount = await Question.countDocuments({ courseCode: course.code, mode: 'test', isActive: true });
+            const examCount = await Question.countDocuments({ courseCode: course.code, mode: 'exam', isActive: true });
+            return {
+                ...course.toObject(),
+                questionCounts: { test: testCount, exam: examCount }
+            };
+        }));
+        
+        res.json({ success: true, courses: enrichedCourses });
     } catch (error) {
-        res.status(500).json({ error: 'Failed' });
+        res.status(500).json({ error: 'Failed to fetch courses' });
     }
 });
 
-// Add course
+// Add course with settings
 router.post('/courses', async (req, res) => {
     try {
-        const { code, name, faculty, semester } = req.body;
+        const { 
+            code, name, faculty, semester, level, mode,
+            testNumberOfQuestions, testTimeLimit,
+            examNumberOfQuestions, examTimeLimit
+        } = req.body;
+
         const course = await Course.findOneAndUpdate(
-            { code: code.trim() },
-            { code: code.trim(), name, faculty, semester: semester || 'first', level: '100', isActive: true },
+            { code: code.trim().toUpperCase() },
+            { 
+                code: code.trim().toUpperCase(),
+                name, 
+                faculty, 
+                semester: semester || 'first', 
+                level: level || '100',
+                mode: mode || 'both',
+                testSettings: {
+                    numberOfQuestions: testNumberOfQuestions || 20,
+                    timeLimit: testTimeLimit || 15
+                },
+                examSettings: {
+                    numberOfQuestions: examNumberOfQuestions || 40,
+                    timeLimit: examTimeLimit || 30
+                },
+                isActive: true 
+            },
             { upsert: true, new: true }
         );
-        res.status(201).json({ success: true, course });
+        
+        res.status(201).json({ 
+            success: true, 
+            course,
+            message: 'Course saved with test/exam settings' 
+        });
     } catch (error) {
-        res.status(500).json({ error: 'Failed' });
+        res.status(500).json({ error: 'Failed to save course' });
+    }
+});
+
+// Update course settings specifically (timer, question count)
+router.put('/courses/:code/settings', async (req, res) => {
+    try {
+        const { mode, testSettings, examSettings } = req.body;
+        const updateData = {};
+        
+        if (mode) updateData.mode = mode;
+        if (testSettings) updateData.testSettings = testSettings;
+        if (examSettings) updateData.examSettings = examSettings;
+        
+        const course = await Course.findOneAndUpdate(
+            { code: req.params.code.toUpperCase() },
+            updateData,
+            { new: true }
+        );
+        
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found' });
+        }
+        
+        res.json({ 
+            success: true, 
+            course,
+            message: `Updated ${course.code} - Test: ${course.testSettings.numberOfQuestions}Q/${course.testSettings.timeLimit}min | Exam: ${course.examSettings.numberOfQuestions}Q/${course.examSettings.timeLimit}min`
+        });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to update settings' });
+    }
+});
+
+// Bulk update timers for multiple courses
+router.put('/courses/bulk-timer', async (req, res) => {
+    try {
+        const { courseCodes, mode, timeLimit, numberOfQuestions } = req.body;
+        
+        if (!Array.isArray(courseCodes) || courseCodes.length === 0) {
+            return res.status(400).json({ error: 'Provide course codes array' });
+        }
+        
+        const updateField = mode === 'test' 
+            ? { 'testSettings.timeLimit': timeLimit, 'testSettings.numberOfQuestions': numberOfQuestions }
+            : { 'examSettings.timeLimit': timeLimit, 'examSettings.numberOfQuestions': numberOfQuestions };
+        
+        const result = await Course.updateMany(
+            { code: { $in: courseCodes } },
+            updateField
+        );
+        
+        res.json({ 
+            success: true, 
+            modified: result.modifiedCount,
+            message: `Updated ${mode} timer for ${result.modifiedCount} courses` 
+        });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to bulk update' });
     }
 });
 
 // Delete course
 router.delete('/courses/:code', async (req, res) => {
     try {
-        await Course.findOneAndDelete({ code: req.params.code });
-        await Question.deleteMany({ courseCode: req.params.code });
-        res.json({ success: true, message: 'Course deleted' });
+        await Course.findOneAndDelete({ code: req.params.code.toUpperCase() });
+        await Question.deleteMany({ courseCode: req.params.code.toUpperCase() });
+        res.json({ success: true, message: 'Course and all questions deleted' });
     } catch (error) {
-        res.status(500).json({ error: 'Failed' });
+        res.status(500).json({ error: 'Failed to delete course' });
     }
 });
 
-// Seed courses
+// ============ QUESTION MANAGEMENT ============
+
+// Add test question
+router.post('/questions/test', async (req, res) => {
+    try {
+        const { courseCode, text, options, correctOption, hint, explanation } = req.body;
+        
+        if (!courseCode || !text || !options || correctOption === undefined) {
+            return res.status(400).json({ error: 'Missing required fields' });
+        }
+
+        // Verify course exists
+        const course = await Course.findOne({ code: courseCode.toUpperCase() });
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found. Add course first.' });
+        }
+
+        const question = await Question.create({
+            courseCode: courseCode.trim().toUpperCase(),
+            mode: 'test',
+            text: text.trim(),
+            options: options.map(o => o.trim()),
+            correctOption,
+            hint: hint || '',
+            explanation: explanation || '',
+            createdBy: req.user._id,
+            isApproved: true,
+            isActive: true
+        });
+
+        // Check if enough questions now
+        const testCount = await Question.countDocuments({ 
+            courseCode: courseCode.toUpperCase(), 
+            mode: 'test', 
+            isActive: true 
+        });
+
+        res.status(201).json({ 
+            success: true, 
+            question,
+            warning: testCount < course.testSettings.numberOfQuestions 
+                ? `⚠️ Need ${course.testSettings.numberOfQuestions} test questions, only have ${testCount}`
+                : `✅ Test questions complete (${testCount}/${course.testSettings.numberOfQuestions})`
+        });
+    } catch (error) {
+        console.error('Add test question error:', error);
+        res.status(500).json({ error: 'Failed to add test question' });
+    }
+});
+
+// Add exam question
+router.post('/questions/exam', async (req, res) => {
+    try {
+        const { courseCode, text, options, correctOption, hint, explanation } = req.body;
+        
+        if (!courseCode || !text || !options || correctOption === undefined) {
+            return res.status(400).json({ error: 'Missing required fields' });
+        }
+
+        const course = await Course.findOne({ code: courseCode.toUpperCase() });
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found. Add course first.' });
+        }
+
+        const question = await Question.create({
+            courseCode: courseCode.trim().toUpperCase(),
+            mode: 'exam',
+            text: text.trim(),
+            options: options.map(o => o.trim()),
+            correctOption,
+            hint: hint || '',
+            explanation: explanation || '',
+            createdBy: req.user._id,
+            isApproved: true,
+            isActive: true
+        });
+
+        const examCount = await Question.countDocuments({ 
+            courseCode: courseCode.toUpperCase(), 
+            mode: 'exam', 
+            isActive: true 
+        });
+
+        res.status(201).json({ 
+            success: true, 
+            question,
+            warning: examCount < course.examSettings.numberOfQuestions 
+                ? `⚠️ Need ${course.examSettings.numberOfQuestions} exam questions, only have ${examCount}`
+                : `✅ Exam questions complete (${examCount}/${course.examSettings.numberOfQuestions})`
+        });
+    } catch (error) {
+        console.error('Add exam question error:', error);
+        res.status(500).json({ error: 'Failed to add exam question' });
+    }
+});
+
+// Get question statistics per course
+router.get('/questions/stats/:courseCode', async (req, res) => {
+    try {
+        const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
+        if (!course) {
+            return res.status(404).json({ error: 'Course not found' });
+        }
+
+        const testCount = await Question.countDocuments({ 
+            courseCode: req.params.courseCode.toUpperCase(), 
+            mode: 'test', 
+            isActive: true 
+        });
+        const examCount = await Question.countDocuments({ 
+            courseCode: req.params.courseCode.toUpperCase(), 
+            mode: 'exam', 
+            isActive: true 
+        });
+
+        res.json({
+            success: true,
+            courseCode: course.code,
+            courseName: course.name,
+            requirements: {
+                test: { required: course.testSettings.numberOfQuestions, available: testCount, ready: testCount >= course.testSettings.numberOfQuestions },
+                exam: { required: course.examSettings.numberOfQuestions, available: examCount, ready: examCount >= course.examSettings.numberOfQuestions }
+            },
+            timers: {
+                test: `${course.testSettings.timeLimit} minutes`,
+                exam: `${course.examSettings.timeLimit} minutes`
+            }
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Bulk add questions (supports both modes)
+router.post('/questions/bulk', async (req, res) => {
+    try {
+        const { questions } = req.body;
+        if (!Array.isArray(questions)) {
+            return res.status(400).json({ error: 'Must be array' });
+        }
+
+        let added = 0, failed = 0;
+        const errors = [];
+
+        for (const q of questions) {
+            try {
+                // Verify course exists
+                const course = await Course.findOne({ code: q.courseCode.toUpperCase() });
+                if (!course) {
+                    errors.push(`Course ${q.courseCode} not found`);
+                    failed++;
+                    continue;
+                }
+
+                await Question.create({
+                    courseCode: q.courseCode.toUpperCase(),
+                    mode: q.mode || 'exam',
+                    text: q.text,
+                    options: q.options,
+                    correctOption: q.correctOption,
+                    hint: q.hint || '',
+                    explanation: q.explanation || '',
+                    createdBy: req.user._id,
+                    isApproved: true,
+                    isActive: true
+                });
+                added++;
+            } catch(e) {
+                errors.push(e.message);
+                failed++;
+            }
+        }
+
+        res.status(201).json({ 
+            success: true, 
+            added, 
+            failed, 
+            total: questions.length,
+            errors: errors.slice(0, 5) // First 5 errors only
+        });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to process bulk upload' });
+    }
+});
+
+// ============ SEED COURSES WITH SETTINGS ============
+
 router.post('/seed-courses', async (req, res) => {
     try {
+        const defaultTestSettings = { numberOfQuestions: 20, timeLimit: 15 };
+        const defaultExamSettings = { numberOfQuestions: 40, timeLimit: 30 };
+        
         const allCourses = [
-            { code: 'AGR 101', name: 'Intro to Agriculture', faculty: 'Agriculture', semester: 'first', level: '100' },
-            { code: 'AGR 102', name: 'Crop Production', faculty: 'Agriculture', semester: 'second', level: '100' },
-            { code: 'AGR 103', name: 'Soil Science', faculty: 'Agriculture', semester: 'first', level: '100' },
-            { code: 'AGR 104', name: 'Animal Husbandry', faculty: 'Agriculture', semester: 'second', level: '100' },
-            { code: 'ENG 101', name: 'Intro to Literature', faculty: 'Arts', semester: 'first', level: '100' },
-            { code: 'ENG 102', name: 'Advanced Literature', faculty: 'Arts', semester: 'second', level: '100' },
-            { code: 'PHL 101', name: 'Intro to Philosophy', faculty: 'Arts', semester: 'first', level: '100' },
-            { code: 'PHL 102', name: 'Logic & Critical Thinking', faculty: 'Arts', semester: 'second', level: '100' },
-            { code: 'HIS 101', name: 'History of Nigeria', faculty: 'Arts', semester: 'first', level: '100' },
-            { code: 'HIS 102', name: 'World History', faculty: 'Arts', semester: 'second', level: '100' },
-            { code: 'JIL 101', name: 'Legal Methods', faculty: 'Law', semester: 'first', level: '100' },
-            { code: 'JIL 102', name: 'Constitutional Law', faculty: 'Law', semester: 'second', level: '100' },
-            { code: 'PIL 101', name: 'Public Intl Law', faculty: 'Law', semester: 'first', level: '100' },
-            { code: 'PIL 102', name: 'Private Intl Law', faculty: 'Law', semester: 'second', level: '100' },
-            { code: 'BIO 101', name: 'General Biology I', faculty: 'Science', semester: 'first', level: '100' },
-            { code: 'BIO 102', name: 'General Biology II', faculty: 'Science', semester: 'second', level: '100' },
-            { code: 'CHM 101', name: 'General Chemistry I', faculty: 'Science', semester: 'first', level: '100' },
-            { code: 'CHM 102', name: 'General Chemistry II', faculty: 'Science', semester: 'second', level: '100' },
-            { code: 'MTH 101', name: 'Elementary Math I', faculty: 'Science', semester: 'first', level: '100' },
-            { code: 'MTH 102', name: 'Elementary Math II', faculty: 'Science', semester: 'second', level: '100' },
-            { code: 'PHY 101', name: 'General Physics I', faculty: 'Science', semester: 'first', level: '100' },
-            { code: 'PHY 102', name: 'General Physics II', faculty: 'Science', semester: 'second', level: '100' },
-            { code: 'PHY 103', name: 'Physics for Life Sci I', faculty: 'Science', semester: 'first', level: '100' },
-            { code: 'PHY 104', name: 'Physics for Life Sci II', faculty: 'Science', semester: 'second', level: '100' },
-            { code: 'ECO 101', name: 'Principles of Economics', faculty: 'Social Sciences', semester: 'first', level: '100' },
-            { code: 'ECO 102', name: 'Microeconomics', faculty: 'Social Sciences', semester: 'second', level: '100' },
-            { code: 'POL 101', name: 'Intro to Politics', faculty: 'Social Sciences', semester: 'first', level: '100' },
-            { code: 'POL 102', name: 'Nigerian Government', faculty: 'Social Sciences', semester: 'second', level: '100' },
-            { code: 'SOC 101', name: 'Intro to Sociology', faculty: 'Social Sciences', semester: 'first', level: '100' },
-            { code: 'SOC 102', name: 'Social Institutions', faculty: 'Social Sciences', semester: 'second', level: '100' },
-            { code: 'PSY 101', name: 'Intro to Psychology', faculty: 'Social Sciences', semester: 'first', level: '100' },
-            { code: 'PSY 102', name: 'Developmental Psych', faculty: 'Social Sciences', semester: 'second', level: '100' },
-            { code: 'EDU 101', name: 'Foundations of Education', faculty: 'Education', semester: 'first', level: '100' },
-            { code: 'EDU 102', name: 'Educational Psychology', faculty: 'Education', semester: 'second', level: '100' },
-            { code: 'EDC 101', name: 'Curriculum Studies', faculty: 'Education', semester: 'first', level: '100' },
-            { code: 'EDC 102', name: 'Instructional Methods', faculty: 'Education', semester: 'second', level: '100' },
-            { code: 'EDP 101', name: 'Educational Planning', faculty: 'Education', semester: 'first', level: '100' },
-            { code: 'EDP 102', name: 'Educational Admin', faculty: 'Education', semester: 'second', level: '100' },
-            { code: 'PCY 101', name: 'Intro to Pharmacy', faculty: 'Pharmacy', semester: 'first', level: '100' },
-            { code: 'PCY 102', name: 'Pharmacy Practice', faculty: 'Pharmacy', semester: 'second', level: '100' },
-            { code: 'GET 101', name: 'Engineering Drawing I', faculty: 'Technology', semester: 'first', level: '100' },
-            { code: 'GET 102', name: 'Engineering Drawing II', faculty: 'Technology', semester: 'second', level: '100' },
-            { code: 'BUS 101', name: 'Intro to Business', faculty: 'Administration', semester: 'first', level: '100' },
-            { code: 'BUS 102', name: 'Business Environment', faculty: 'Administration', semester: 'second', level: '100' },
-            { code: 'ACC 101', name: 'Principles of Accounting', faculty: 'Administration', semester: 'first', level: '100' },
-            { code: 'ACC 102', name: 'Financial Accounting', faculty: 'Administration', semester: 'second', level: '100' },
-            { code: 'ARC 101', name: 'Architectural Design', faculty: 'Environmental Design and Management', semester: 'first', level: '100' },
-            { code: 'ARC 102', name: 'Building Technology', faculty: 'Environmental Design and Management', semester: 'second', level: '100' },
-            { code: 'URP 101', name: 'Urban Planning', faculty: 'Environmental Design and Management', semester: 'first', level: '100' },
-            { code: 'URP 102', name: 'Regional Planning', faculty: 'Environmental Design and Management', semester: 'second', level: '100' },
-            { code: 'QSV 101', name: 'Quantity Surveying', faculty: 'Environmental Design and Management', semester: 'first', level: '100' },
-            { code: 'QSV 102', name: 'Construction Technology', faculty: 'Environmental Design and Management', semester: 'second', level: '100' },
-            { code: 'ANA 101', name: 'Human Anatomy', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
-            { code: 'ANA 102', name: 'Gross Anatomy', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
-            { code: 'PHS 101', name: 'Physiology', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
-            { code: 'PHS 102', name: 'Systems Physiology', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
-            { code: 'BCH 101', name: 'Biochemistry', faculty: 'Basic Medical Sciences', semester: 'first', level: '100' },
-            { code: 'BCH 102', name: 'Metabolism', faculty: 'Basic Medical Sciences', semester: 'second', level: '100' },
-            { code: 'MED 101', name: 'Intro to Medicine', faculty: 'Clinical Sciences', semester: 'first', level: '100' },
-            { code: 'MED 102', name: 'Clinical Methods', faculty: 'Clinical Sciences', semester: 'second', level: '100' },
-            { code: 'SUR 101', name: 'Principles of Surgery', faculty: 'Clinical Sciences', semester: 'first', level: '100' },
-            { code: 'SUR 102', name: 'Surgical Techniques', faculty: 'Clinical Sciences', semester: 'second', level: '100' },
-            { code: 'OBS 101', name: 'Obstetrics', faculty: 'Clinical Sciences', semester: 'first', level: '100' },
-            { code: 'OBS 102', name: 'Gynecology', faculty: 'Clinical Sciences', semester: 'second', level: '100' },
-            { code: 'DEN 101', name: 'Dental Anatomy', faculty: 'Dentistry', semester: 'first', level: '100' },
-            { code: 'DEN 102', name: 'Oral Biology', faculty: 'Dentistry', semester: 'second', level: '100' },
-            { code: 'ORA 101', name: 'Oral Health', faculty: 'Dentistry', semester: 'first', level: '100' },
-            { code: 'ORA 102', name: 'Preventive Dentistry', faculty: 'Dentistry', semester: 'second', level: '100' },
-            { code: 'COS 101', name: 'Intro to Computing', faculty: 'Computing', semester: 'first', level: '100' },
-            { code: 'COS 102', name: 'Programming Fundamentals', faculty: 'Computing', semester: 'second', level: '100' },
-            { code: 'STA 111', name: 'Intro to Statistics I', faculty: 'Computing', semester: 'first', level: '100' },
-            { code: 'STA 112', name: 'Intro to Statistics II', faculty: 'Computing', semester: 'second', level: '100' },
-            { code: 'STA 121', name: 'Statistical Methods I', faculty: 'Computing', semester: 'first', level: '100' },
-            { code: 'GST 111', name: 'Use of English I', faculty: 'All', semester: 'first', level: '100' },
-            { code: 'GST 112', name: 'Use of English II', faculty: 'All', semester: 'second', level: '100' }
+            // Science
+            { code: 'MTH 101', name: 'Elementary Math I', faculty: 'Science', testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
+            { code: 'PHY 101', name: 'General Physics I', faculty: 'Science', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            { code: 'CHM 101', name: 'General Chemistry I', faculty: 'Science', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            { code: 'BIO 101', name: 'General Biology I', faculty: 'Science', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            // Computing
+            { code: 'COS 101', name: 'Intro to Computing', faculty: 'Computing', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            { code: 'STA 111', name: 'Intro to Statistics I', faculty: 'Computing', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            // General Studies
+            { code: 'GST 111', name: 'Use of English I', faculty: 'General Studies', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
+            // Arts
+            { code: 'ENG 101', name: 'Intro to Literature', faculty: 'Arts', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            { code: 'PHL 101', name: 'Intro to Philosophy', faculty: 'Arts', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            // Social Sciences
+            { code: 'ECO 101', name: 'Principles of Economics', faculty: 'Social Sciences', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            { code: 'POL 101', name: 'Intro to Politics', faculty: 'Social Sciences', testSettings: defaultTestSettings, examSettings: defaultExamSettings },
+            // Law
+            { code: 'JIL 101', name: 'Legal Methods', faculty: 'Law', testSettings: defaultTestSettings, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
         ];
+
         let count = 0;
         for (const c of allCourses) {
-            await Course.findOneAndUpdate({ code: c.code }, c, { upsert: true, new: true });
+            await Course.findOneAndUpdate(
+                { code: c.code },
+                {
+                    ...c,
+                    mode: 'both',
+                    semester: 'first',
+                    level: '100',
+                    isActive: true
+                },
+                { upsert: true, new: true }
+            );
             count++;
         }
-        res.json({ success: true, message: `${count} courses seeded` });
+
+        res.json({ 
+            success: true, 
+            message: `${count} courses seeded with test/exam settings`,
+            summary: 'Each course has custom timer and question count for both test and exam modes'
+        });
     } catch (error) {
-        res.status(500).json({ error: 'Failed' });
+        res.status(500).json({ error: 'Failed to seed courses' });
     }
 });
 
-// Get stats
-router.get('/stats', async (req, res) => {
+// Get dashboard summary
+router.get('/dashboard', async (req, res) => {
     try {
-        const totalUsers = await User.countDocuments();
-        const totalQuestions = await Question.countDocuments();
         const totalCourses = await Course.countDocuments();
-        const totalNotifications = await Notification.countDocuments();
-        res.json({ success: true, totalUsers, totalQuestions, totalCourses, totalNotifications });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed' });
-    }
-});
+        const courses = await Course.find();
+        
+        let totalTestQuestions = 0;
+        let totalExamQuestions = 0;
+        let coursesReady = 0;
+        let coursesNotReady = [];
 
-// Get users
-router.get('/users', async (req, res) => {
-    try {
-        const users = await User.find().select('-password -securityAnswer').sort({ createdAt: -1 });
-        res.json({ success: true, users });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed' });
-    }
-});
+        for (const course of courses) {
+            const testCount = await Question.countDocuments({ courseCode: course.code, mode: 'test', isActive: true });
+            const examCount = await Question.countDocuments({ courseCode: course.code, mode: 'exam', isActive: true });
+            
+            totalTestQuestions += testCount;
+            totalExamQuestions += examCount;
+            
+            const isReady = testCount >= course.testSettings.numberOfQuestions && 
+                           examCount >= course.examSettings.numberOfQuestions;
+            
+            if (isReady) coursesReady++;
+            else {
+                coursesNotReady.push({
+                    code: course.code,
+                    name: course.name,
+                    test: `${testCount}/${course.testSettings.numberOfQuestions}`,
+                    exam: `${examCount}/${course.examSettings.numberOfQuestions}`
+                });
+            }
+        }
 
-// Delete user
-router.delete('/users/:id', async (req, res) => {
-    try {
-        await Notification.deleteMany({ user: req.params.id });
-        await User.findByIdAndDelete(req.params.id);
-        res.json({ success: true, message: 'User deleted' });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed' });
-    }
-});
-
-// Send test notification
-router.post('/notifications/test', async (req, res) => {
-    try {
-        const { title, message, type } = req.body;
-        const notification = await Notification.create({
-            user: req.user._id, title: title || 'Test', message: message || 'Test', type: type || 'info'
+        res.json({
+            success: true,
+            totalCourses,
+            coursesReady,
+            coursesNotReady: coursesNotReady.slice(0, 10),
+            totalTestQuestions,
+            totalExamQuestions,
+            totalUsers: await User.countDocuments()
         });
-        res.status(201).json({ success: true, notification });
     } catch (error) {
-        res.status(500).json({ error: 'Failed' });
-    }
-});
-
-// Send global notification
-router.post('/notifications/global', async (req, res) => {
-    try {
-        const { title, message, type } = req.body;
-        const notification = await Notification.create({
-            isGlobal: true, title: title || 'Announcement', message: message || 'Update!', type: type || 'update'
-        });
-        console.log('🌍 Global notification sent');
-        res.status(201).json({ success: true, notification, message: 'Sent to all users' });
-    } catch (error) {
-        res.status(500).json({ error: 'Failed' });
+        res.status(500).json({ error: 'Failed to load dashboard' });
     }
 });
 
