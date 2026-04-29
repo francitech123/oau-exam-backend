@@ -65,6 +65,7 @@ router.get('/course-settings/:courseCode', async (req, res) => {
                 code: course.code,
                 name: course.name,
                 faculty: course.faculty,
+                faculties: course.faculties || [],
                 mode: course.mode,
                 testSettings: course.testSettings,
                 examSettings: course.examSettings
@@ -362,21 +363,26 @@ router.get('/courses', async (req, res) => {
     }
 });
 
-// Add or update course with settings
+// Add or update course with settings (MULTI-FACULTY SUPPORT)
 router.post('/courses', async (req, res) => {
     try {
         const { 
-            code, name, faculty, semester, level, mode,
+            code, name, faculties, semester, level, mode,
             testNumberOfQuestions, testTimeLimit,
             examNumberOfQuestions, examTimeLimit
         } = req.body;
+
+        // faculties can be a string or array
+        const facultyList = Array.isArray(faculties) ? faculties : [faculties];
+        const primaryFaculty = facultyList[0] || 'General Studies';
 
         const course = await Course.findOneAndUpdate(
             { code: code.trim().toUpperCase() },
             { 
                 code: code.trim().toUpperCase(),
                 name, 
-                faculty, 
+                faculty: primaryFaculty,
+                faculties: facultyList,
                 semester: semester || 'first', 
                 level: level || '100',
                 mode: mode || 'both',
@@ -396,7 +402,7 @@ router.post('/courses', async (req, res) => {
         res.status(201).json({ 
             success: true, 
             course,
-            message: `✅ ${course.code} saved • Test: ${course.testSettings.numberOfQuestions}Q/${course.testSettings.timeLimit}min • Exam: ${course.examSettings.numberOfQuestions}Q/${course.examSettings.timeLimit}min`
+            message: `✅ ${course.code} saved for ${facultyList.length} faculty/faculties • Test: ${course.testSettings.numberOfQuestions}Q/${course.testSettings.timeLimit}min • Exam: ${course.examSettings.numberOfQuestions}Q/${course.examSettings.timeLimit}min`
         });
     } catch (error) {
         res.status(500).json({ error: 'Failed to save course' });
@@ -406,12 +412,16 @@ router.post('/courses', async (req, res) => {
 // Update course settings specifically (timer, question count)
 router.put('/courses/:code/settings', async (req, res) => {
     try {
-        const { mode, testSettings, examSettings } = req.body;
+        const { mode, testSettings, examSettings, faculties } = req.body;
         const updateData = {};
         
         if (mode) updateData.mode = mode;
         if (testSettings) updateData.testSettings = testSettings;
         if (examSettings) updateData.examSettings = examSettings;
+        if (faculties) {
+            updateData.faculties = faculties;
+            updateData.faculty = faculties[0];
+        }
         
         const course = await Course.findOneAndUpdate(
             { code: req.params.code.toUpperCase() },
@@ -472,148 +482,153 @@ router.delete('/courses/:code', async (req, res) => {
     }
 });
 
-// ==================== SEED ALL 72 COURSES ====================
+// ==================== SEED ALL COURSES WITH MULTI-FACULTY ====================
 
 router.post('/seed-courses', async (req, res) => {
     try {
         const allCourses = [
-            // AGRICULTURE (4 courses)
-            { code: 'AGR 101', name: 'Intro to Agriculture', faculty: 'Agriculture', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'AGR 102', name: 'Crop Production', faculty: 'Agriculture', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'AGR 103', name: 'Soil Science', faculty: 'Agriculture', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'AGR 104', name: 'Animal Husbandry', faculty: 'Agriculture', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // AGRICULTURE
+            { code: 'AGR 101', name: 'Intro to Agriculture', faculties: ['Agriculture'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'AGR 102', name: 'Crop Production', faculties: ['Agriculture'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'AGR 103', name: 'Soil Science', faculties: ['Agriculture'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'AGR 104', name: 'Animal Husbandry', faculties: ['Agriculture'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // ARTS (6 courses)
-            { code: 'ENG 101', name: 'Intro to Literature', faculty: 'Arts', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ENG 102', name: 'Advanced Literature', faculty: 'Arts', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHL 101', name: 'Intro to Philosophy', faculty: 'Arts', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHL 102', name: 'Logic & Critical Thinking', faculty: 'Arts', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'HIS 101', name: 'History of Nigeria', faculty: 'Arts', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'HIS 102', name: 'World History', faculty: 'Arts', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // ARTS
+            { code: 'ENG 101', name: 'Intro to Literature', faculties: ['Arts'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'ENG 102', name: 'Advanced Literature', faculties: ['Arts'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PHL 101', name: 'Intro to Philosophy', faculties: ['Arts'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PHL 102', name: 'Logic & Critical Thinking', faculties: ['Arts'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'HIS 101', name: 'History of Nigeria', faculties: ['Arts'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'HIS 102', name: 'World History', faculties: ['Arts'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // LAW (4 courses)
-            { code: 'JIL 101', name: 'Legal Methods', faculty: 'Law', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'JIL 102', name: 'Constitutional Law', faculty: 'Law', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'PIL 101', name: 'Public Intl Law', faculty: 'Law', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'PIL 102', name: 'Private Intl Law', faculty: 'Law', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            // LAW
+            { code: 'JIL 101', name: 'Legal Methods', faculties: ['Law'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'JIL 102', name: 'Constitutional Law', faculties: ['Law'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'PIL 101', name: 'Public Intl Law', faculties: ['Law'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'PIL 102', name: 'Private Intl Law', faculties: ['Law'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             
-            // SCIENCE (10 courses)
-            { code: 'BIO 101', name: 'General Biology I', faculty: 'Science', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'BIO 102', name: 'General Biology II', faculty: 'Science', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'CHM 101', name: 'General Chemistry I', faculty: 'Science', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'CHM 102', name: 'General Chemistry II', faculty: 'Science', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'MTH 101', name: 'Elementary Math I', faculty: 'Science', semester: 'first', level: '100', testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
-            { code: 'MTH 102', name: 'Elementary Math II', faculty: 'Science', semester: 'second', level: '100', testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
-            { code: 'PHY 101', name: 'General Physics I', faculty: 'Science', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHY 102', name: 'General Physics II', faculty: 'Science', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHY 103', name: 'Physics for Life Sci I', faculty: 'Science', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHY 104', name: 'Physics for Life Sci II', faculty: 'Science', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // SCIENCE
+            { code: 'BIO 101', name: 'General Biology I', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'BIO 102', name: 'General Biology II', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'CHM 101', name: 'General Chemistry I', faculties: ['Science', 'Pharmacy', 'Technology', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'CHM 102', name: 'General Chemistry II', faculties: ['Science', 'Pharmacy', 'Technology', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'MTH 101', name: 'Elementary Math I', faculties: ['Science', 'Pharmacy', 'Technology', 'Computing', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
+            { code: 'MTH 102', name: 'Elementary Math II', faculties: ['Science', 'Pharmacy', 'Technology', 'Computing', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
+            { code: 'PHY 101', name: 'General Physics I', faculties: ['Science', 'Technology', 'Computing'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PHY 102', name: 'General Physics II', faculties: ['Science', 'Technology', 'Computing'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PHY 103', name: 'Physics for Life Sci I', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PHY 104', name: 'Physics for Life Sci II', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // SOCIAL SCIENCES (8 courses)
-            { code: 'ECO 101', name: 'Principles of Economics', faculty: 'Social Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ECO 102', name: 'Microeconomics', faculty: 'Social Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'POL 101', name: 'Intro to Politics', faculty: 'Social Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'POL 102', name: 'Nigerian Government', faculty: 'Social Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'SOC 101', name: 'Intro to Sociology', faculty: 'Social Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'SOC 102', name: 'Social Institutions', faculty: 'Social Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PSY 101', name: 'Intro to Psychology', faculty: 'Social Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PSY 102', name: 'Developmental Psych', faculty: 'Social Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // SOCIAL SCIENCES
+            { code: 'ECO 101', name: 'Principles of Economics', faculties: ['Social Sciences', 'Administration'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'ECO 102', name: 'Microeconomics', faculties: ['Social Sciences', 'Administration'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'POL 101', name: 'Intro to Politics', faculties: ['Social Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'POL 102', name: 'Nigerian Government', faculties: ['Social Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'SOC 101', name: 'Intro to Sociology', faculties: ['Social Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'SOC 102', name: 'Social Institutions', faculties: ['Social Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PSY 101', name: 'Intro to Psychology', faculties: ['Social Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'PSY 102', name: 'Developmental Psych', faculties: ['Social Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // EDUCATION (6 courses)
-            { code: 'EDU 101', name: 'Foundations of Education', faculty: 'Education', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'EDU 102', name: 'Educational Psychology', faculty: 'Education', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'EDC 101', name: 'Curriculum Studies', faculty: 'Education', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'EDC 102', name: 'Instructional Methods', faculty: 'Education', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'EDP 101', name: 'Educational Planning', faculty: 'Education', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'EDP 102', name: 'Educational Admin', faculty: 'Education', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // EDUCATION
+            { code: 'EDU 101', name: 'Foundations of Education', faculties: ['Education'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'EDU 102', name: 'Educational Psychology', faculties: ['Education'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'EDC 101', name: 'Curriculum Studies', faculties: ['Education'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'EDC 102', name: 'Instructional Methods', faculties: ['Education'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'EDP 101', name: 'Educational Planning', faculties: ['Education'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'EDP 102', name: 'Educational Admin', faculties: ['Education'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // PHARMACY (2 courses)
-            { code: 'PCY 101', name: 'Intro to Pharmacy', faculty: 'Pharmacy', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'PCY 102', name: 'Pharmacy Practice', faculty: 'Pharmacy', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            // PHARMACY
+            { code: 'PCY 101', name: 'Intro to Pharmacy', faculties: ['Pharmacy'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'PCY 102', name: 'Pharmacy Practice', faculties: ['Pharmacy'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             
-            // TECHNOLOGY (2 courses)
-            { code: 'GET 101', name: 'Engineering Drawing I', faculty: 'Technology', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'GET 102', name: 'Engineering Drawing II', faculty: 'Technology', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // TECHNOLOGY
+            { code: 'GET 101', name: 'Engineering Drawing I', faculties: ['Technology'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'GET 102', name: 'Engineering Drawing II', faculties: ['Technology'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // ADMINISTRATION (4 courses)
-            { code: 'BUS 101', name: 'Intro to Business', faculty: 'Administration', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'BUS 102', name: 'Business Environment', faculty: 'Administration', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ACC 101', name: 'Principles of Accounting', faculty: 'Administration', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ACC 102', name: 'Financial Accounting', faculty: 'Administration', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // ADMINISTRATION
+            { code: 'BUS 101', name: 'Intro to Business', faculties: ['Administration'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'BUS 102', name: 'Business Environment', faculties: ['Administration'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'ACC 101', name: 'Principles of Accounting', faculties: ['Administration'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'ACC 102', name: 'Financial Accounting', faculties: ['Administration'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // ENVIRONMENTAL DESIGN & MANAGEMENT (6 courses)
-            { code: 'ARC 101', name: 'Architectural Design', faculty: 'Environmental Design and Management', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ARC 102', name: 'Building Technology', faculty: 'Environmental Design and Management', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'URP 101', name: 'Urban Planning', faculty: 'Environmental Design and Management', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'URP 102', name: 'Regional Planning', faculty: 'Environmental Design and Management', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'QSV 101', name: 'Quantity Surveying', faculty: 'Environmental Design and Management', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'QSV 102', name: 'Construction Technology', faculty: 'Environmental Design and Management', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // ENVIRONMENTAL DESIGN
+            { code: 'ARC 101', name: 'Architectural Design', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'ARC 102', name: 'Building Technology', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'URP 101', name: 'Urban Planning', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'URP 102', name: 'Regional Planning', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'QSV 101', name: 'Quantity Surveying', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'QSV 102', name: 'Construction Technology', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // BASIC MEDICAL SCIENCES (6 courses)
-            { code: 'ANA 101', name: 'Human Anatomy', faculty: 'Basic Medical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'ANA 102', name: 'Gross Anatomy', faculty: 'Basic Medical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'PHS 101', name: 'Physiology', faculty: 'Basic Medical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'PHS 102', name: 'Systems Physiology', faculty: 'Basic Medical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'BCH 101', name: 'Biochemistry', faculty: 'Basic Medical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'BCH 102', name: 'Metabolism', faculty: 'Basic Medical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            // BASIC MEDICAL SCIENCES
+            { code: 'ANA 101', name: 'Human Anatomy', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'ANA 102', name: 'Gross Anatomy', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'PHS 101', name: 'Physiology', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'PHS 102', name: 'Systems Physiology', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'BCH 101', name: 'Biochemistry', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'BCH 102', name: 'Metabolism', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             
-            // CLINICAL SCIENCES (6 courses)
-            { code: 'MED 101', name: 'Intro to Medicine', faculty: 'Clinical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            { code: 'MED 102', name: 'Clinical Methods', faculty: 'Clinical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            { code: 'SUR 101', name: 'Principles of Surgery', faculty: 'Clinical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            { code: 'SUR 102', name: 'Surgical Techniques', faculty: 'Clinical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            { code: 'OBS 101', name: 'Obstetrics', faculty: 'Clinical Sciences', semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            { code: 'OBS 102', name: 'Gynecology', faculty: 'Clinical Sciences', semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            // CLINICAL SCIENCES
+            { code: 'MED 101', name: 'Intro to Medicine', faculties: ['Clinical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            { code: 'MED 102', name: 'Clinical Methods', faculties: ['Clinical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            { code: 'SUR 101', name: 'Principles of Surgery', faculties: ['Clinical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            { code: 'SUR 102', name: 'Surgical Techniques', faculties: ['Clinical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            { code: 'OBS 101', name: 'Obstetrics', faculties: ['Clinical Sciences'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
+            { code: 'OBS 102', name: 'Gynecology', faculties: ['Clinical Sciences'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             
-            // DENTISTRY (4 courses)
-            { code: 'DEN 101', name: 'Dental Anatomy', faculty: 'Dentistry', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'DEN 102', name: 'Oral Biology', faculty: 'Dentistry', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'ORA 101', name: 'Oral Health', faculty: 'Dentistry', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            { code: 'ORA 102', name: 'Preventive Dentistry', faculty: 'Dentistry', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            // DENTISTRY
+            { code: 'DEN 101', name: 'Dental Anatomy', faculties: ['Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'DEN 102', name: 'Oral Biology', faculties: ['Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'ORA 101', name: 'Oral Health', faculties: ['Dentistry'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
+            { code: 'ORA 102', name: 'Preventive Dentistry', faculties: ['Dentistry'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             
-            // COMPUTING (5 courses)
-            { code: 'COS 101', name: 'Intro to Computing', faculty: 'Computing', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'COS 102', name: 'Programming Fundamentals', faculty: 'Computing', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'STA 111', name: 'Intro to Statistics I', faculty: 'Computing', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'STA 112', name: 'Intro to Statistics II', faculty: 'Computing', semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'STA 121', name: 'Statistical Methods I', faculty: 'Computing', semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            // COMPUTING
+            { code: 'COS 101', name: 'Intro to Computing', faculties: ['Computing', 'Technology'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'COS 102', name: 'Programming Fundamentals', faculties: ['Computing', 'Technology'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'STA 111', name: 'Intro to Statistics I', faculties: ['Computing'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'STA 112', name: 'Intro to Statistics II', faculties: ['Computing'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
+            { code: 'STA 121', name: 'Statistical Methods I', faculties: ['Computing'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             
-            // GENERAL STUDIES (2 courses)
-            { code: 'GST 111', name: 'Use of English I', faculty: 'General Studies', semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
-            { code: 'GST 112', name: 'Use of English II', faculty: 'General Studies', semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
+            // GENERAL STUDIES (ALL FACULTIES)
+            { code: 'GST 111', name: 'Use of English I', faculties: ['Agriculture', 'Arts', 'Law', 'Science', 'Social Sciences', 'Education', 'Pharmacy', 'Technology', 'Administration', 'Environmental Design and Management', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry', 'Computing', 'General Studies'], semester: 'first', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
+            { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture', 'Arts', 'Law', 'Science', 'Social Sciences', 'Education', 'Pharmacy', 'Technology', 'Administration', 'Environmental Design and Management', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry', 'Computing', 'General Studies'], semester: 'second', level: '100', testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
         ];
 
         let count = 0;
         const seededCourses = [];
         
         for (const c of allCourses) {
+            const facultyList = c.faculties || [c.faculty];
             const course = await Course.findOneAndUpdate(
                 { code: c.code },
                 {
-                    ...c,
+                    code: c.code,
+                    name: c.name,
+                    faculty: facultyList[0],
+                    faculties: facultyList,
+                    semester: c.semester,
+                    level: c.level,
                     mode: 'both',
+                    testSettings: c.testSettings,
+                    examSettings: c.examSettings,
                     isActive: true
                 },
                 { upsert: true, new: true }
             );
-            seededCourses.push(course.code);
+            seededCourses.push({ code: course.code, faculties: facultyList.length });
             count++;
         }
 
+        // Count total faculty assignments
+        const totalAssignments = seededCourses.reduce((sum, c) => sum + c.faculties, 0);
+
         res.json({ 
             success: true, 
-            message: `${count} courses seeded successfully across 14 faculties`,
-            courses: seededCourses,
+            message: `${count} unique courses seeded across ${totalAssignments} faculty assignments`,
+            courses: seededCourses.map(c => c.code),
             summary: {
-                total: count,
-                faculties: [
-                    'Agriculture (4)', 'Arts (6)', 'Law (4)', 'Science (10)',
-                    'Social Sciences (8)', 'Education (6)', 'Pharmacy (2)',
-                    'Technology (2)', 'Administration (4)', 
-                    'Environmental Design & Management (6)',
-                    'Basic Medical Sciences (6)', 'Clinical Sciences (6)',
-                    'Dentistry (4)', 'Computing (5)', 'General Studies (2)'
-                ]
+                totalCourses: count,
+                totalFacultyAssignments: totalAssignments,
+                multiFacultyCourses: seededCourses.filter(c => c.faculties > 1).length
             }
         });
     } catch (error) {
@@ -659,6 +674,7 @@ router.get('/dashboard', async (req, res) => {
                     code: course.code,
                     name: course.name,
                     faculty: course.faculty,
+                    faculties: course.faculties || [course.faculty],
                     test: `${testCount}/${course.testSettings.numberOfQuestions}`,
                     exam: `${examCount}/${course.examSettings.numberOfQuestions}`,
                     testReady,
