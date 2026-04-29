@@ -75,7 +75,7 @@ router.get('/course-settings/:courseCode', async (req, res) => {
     }
 });
 
-// Check question count - PUBLIC
+// Check question count - PUBLIC (with timers)
 router.get('/questions/check/:courseCode', async (req, res) => {
     try {
         const courseCode = req.params.courseCode.toUpperCase();
@@ -90,6 +90,8 @@ router.get('/questions/check/:courseCode', async (req, res) => {
             examQuestions: examCount,
             testRequired: course ? course.testSettings.numberOfQuestions : 0,
             examRequired: course ? course.examSettings.numberOfQuestions : 0,
+            testTimer: course ? course.testSettings.timeLimit : 15,
+            examTimer: course ? course.examSettings.timeLimit : 30,
             testReady: course ? testCount >= course.testSettings.numberOfQuestions : false,
             examReady: course ? examCount >= course.examSettings.numberOfQuestions : false
         });
@@ -665,14 +667,13 @@ router.get('/dashboard', async (req, res) => {
             }
         }
 
-        // Sort not-ready courses by faculty
         coursesNotReady.sort((a, b) => a.faculty.localeCompare(b.faculty));
 
         res.json({
             success: true,
             totalCourses,
             coursesReady,
-            coursesNotReady: coursesNotReady.slice(0, 20), // First 20 not ready
+            coursesNotReady: coursesNotReady.slice(0, 20),
             totalNotReady: coursesNotReady.length,
             totalTestQuestions,
             totalExamQuestions,
@@ -771,10 +772,8 @@ router.post('/notifications/global', async (req, res) => {
     try {
         const { title, message, type } = req.body;
         
-        // Get all user IDs
         const users = await User.find({}, '_id');
         
-        // Create notification for each user
         const notifications = users.map(user => ({
             user: user._id,
             title: title || '📢 Platform Announcement',
