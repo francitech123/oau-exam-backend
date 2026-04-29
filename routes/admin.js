@@ -90,8 +90,30 @@ router.get('/questions/:courseCode/:mode', async (req, res) => {
         const questions = await Question.find({ courseCode: courseCode.toUpperCase(), mode, isActive: true }).select('-createdBy -__v').limit(limit).sort({ createdAt: -1 });
         res.json({ success: true, questions, courseSettings: { mode, totalAvailable: await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode, isActive: true }), required: limit, timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit, courseName: course.name } });
     } catch (error) {
-        console.error('Get questions error:', error);
         res.status(500).json({ error: 'Failed to fetch questions' });
+    }
+});
+
+// Get random questions for exam/test (no repetition)
+router.get('/random-questions/:courseCode/:mode', async (req, res) => {
+    try {
+        const { courseCode, mode } = req.params;
+        const course = await Course.findOne({ code: courseCode.toUpperCase() });
+        if (!course) return res.status(404).json({ error: 'Course not found' });
+        const limit = mode === 'test' ? course.testSettings.numberOfQuestions : course.examSettings.numberOfQuestions;
+        const allQuestions = await Question.find({ courseCode: courseCode.toUpperCase(), mode, isActive: true }).select('-createdBy -__v');
+        if (allQuestions.length < limit) {
+            return res.status(400).json({ error: `Not enough questions. Available: ${allQuestions.length}, Required: ${limit}`, available: allQuestions.length, required: limit });
+        }
+        const shuffled = [...allQuestions];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
+        const selected = shuffled.slice(0, limit);
+        res.json({ success: true, questions: selected, courseSettings: { mode, required: limit, timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit, totalAvailable: allQuestions.length } });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
     }
 });
 
@@ -121,6 +143,77 @@ router.get('/questions/check/:courseCode', async (req, res) => {
 
 // ==================== PROTECTED ROUTES (Auth Required) ====================
 router.use(protect);
+
+// ==================== DUPLICATE DETECTION ====================
+
+// Similarity calculation
+function calculateSimilarity(str1, str2) {
+    const stopWords = ['the', 'is', 'a', 'an', 'of', 'in', 'to', 'and', 'or', 'for', 'on', 'at', 'by', 'what', 'which', 'are', 'does', 'not'];
+    const words1 = str1.split(/\s+/).filter(w => !stopWords.includes(w) && w.length > 1);
+    const words2 = str2.split(/\s+/).filter(w => !stopWords.includes(w) && w.length > 1);
+    if (words1.length === 0 || words2.length === 0) return 0;
+    const set1 = new Set(words1), set2 = new Set(words2);
+    let matches = 0;
+    for (const word of set1) { if (set2.has(word)) matches++; }
+    const union = new Set([...set1, ...set2]).size;
+    const wordSimilarity = (matches / union) * 100;
+    const maxLen = Math.max(str1.length, str2.length);
+    function editDistance(a, b) {
+        const matrix = [];
+        for (let i = 0; i <= b.length; i++) matrix[i] = [i];
+        for (let j = 0; j <= a.length; j++) matrix[0][j] = j;
+        for (let i = 1; i <= b.length; i++) {
+            for (let j = 1; j <= a.length; j++) {
+                if (b.charAt(i - 1) === a.charAt(j - 1)) matrix[i][j] = matrix[i - 1][j - 1];
+                else matrix[i][j] = Math.min(matrix[i - 1][j - 1] + 1, matrix[i][j - 1] + 1, matrix[i - 1][j] + 1);
+            }
+        }
+        return matrix[b.length][a.length];
+    }
+    const levenshtein = maxLen > 0 ? (1 - editDistance(str1, str2) / maxLen) * 100 : 100;
+    return (wordSimilarity * 0.6) + (levenshtein * 0.4);
+}
+
+// Check for duplicate questions
+router.post('/questions/check-duplicate', async (req, res) => {
+    try {
+        const { courseCode, text, mode } = req.body;
+        if (!courseCode || !text) return res.status(400).json({ error: 'courseCode and text required' });
+        const existingQuestions = await Question.find({ courseCode: courseCode.toUpperCase(), isActive: true }).select('text');
+        const newText = text.toLowerCase().trim();
+        const duplicates = [];
+        for (const q of existingQuestions) {
+            const existingText = q.text.toLowerCase().trim();
+            const similarity = calculateSimilarity(newText, existingText);
+            if (similarity >= 70) {
+                duplicates.push({ questionId: q._id, text: q.text.substring(0, 100) + '...', similarity: Math.round(similarity) });
+            }
+        }
+        res.json({ success: true, isDuplicate: duplicates.length > 0, duplicates, message: duplicates.length > 0 ? `⚠️ Found ${duplicates.length} similar question(s)` : '✅ No duplicates found' });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== QUESTION BANK ====================
+
+// Get question bank with pagination
+router.get('/question-bank/:courseCode', async (req, res) => {
+    try {
+        const { courseCode } = req.params;
+        const { mode, page = 1, limit = 50 } = req.query;
+        const filter = { courseCode: courseCode.toUpperCase(), isActive: true };
+        if (mode) filter.mode = mode;
+        const total = await Question.countDocuments(filter);
+        const questions = await Question.find(filter).select('-__v').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(parseInt(limit));
+        const testCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'test', isActive: true });
+        const examCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'exam', isActive: true });
+        const course = await Course.findOne({ code: courseCode.toUpperCase() });
+        res.json({ success: true, courseCode, questions, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) }, summary: { test: { available: testCount, required: course?.testSettings?.numberOfQuestions || 20 }, exam: { available: examCount, required: course?.examSettings?.numberOfQuestions || 40 } } });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
 
 // ==================== QUESTION MANAGEMENT ====================
 
@@ -183,8 +276,37 @@ router.post('/questions/bulk', async (req, res) => {
     }
 });
 
+router.put('/questions/:id', async (req, res) => {
+    try {
+        const { text, options, correctOption, hint, explanation, mode } = req.body;
+        const updateData = {};
+        if (text) updateData.text = text;
+        if (options) updateData.options = options;
+        if (correctOption !== undefined) updateData.correctOption = correctOption;
+        if (hint !== undefined) updateData.hint = hint;
+        if (explanation !== undefined) updateData.explanation = explanation;
+        if (mode) updateData.mode = mode;
+        const question = await Question.findByIdAndUpdate(req.params.id, updateData, { new: true });
+        if (!question) return res.status(404).json({ error: 'Question not found' });
+        res.json({ success: true, question });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 router.delete('/questions/:id', async (req, res) => {
     try { await Question.findByIdAndDelete(req.params.id); res.json({ success: true, message: 'Deleted' }); } catch (error) { res.status(500).json({ error: 'Failed to delete' }); }
+});
+
+router.post('/questions/delete-bulk', async (req, res) => {
+    try {
+        const { questionIds } = req.body;
+        if (!Array.isArray(questionIds) || questionIds.length === 0) return res.status(400).json({ error: 'Provide questionIds array' });
+        const result = await Question.deleteMany({ _id: { $in: questionIds } });
+        res.json({ success: true, deleted: result.deletedCount });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
 });
 
 router.get('/questions/stats/:courseCode', async (req, res) => {
@@ -248,6 +370,18 @@ router.put('/courses/:code/settings', async (req, res) => {
     }
 });
 
+router.put('/courses/bulk-timer', async (req, res) => {
+    try {
+        const { courseCodes, mode, timeLimit, numberOfQuestions } = req.body;
+        if (!Array.isArray(courseCodes) || courseCodes.length === 0) return res.status(400).json({ error: 'Provide course codes array' });
+        const updateField = mode === 'test' ? { 'testSettings.timeLimit': parseInt(timeLimit), 'testSettings.numberOfQuestions': parseInt(numberOfQuestions) } : { 'examSettings.timeLimit': parseInt(timeLimit), 'examSettings.numberOfQuestions': parseInt(numberOfQuestions) };
+        const result = await Course.updateMany({ code: { $in: courseCodes.map(c => c.toUpperCase()) } }, updateField);
+        res.json({ success: true, modified: result.modifiedCount, message: `Updated ${mode} for ${result.modifiedCount} courses` });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to bulk update' });
+    }
+});
+
 router.delete('/courses/:code', async (req, res) => {
     try {
         await Course.findOneAndDelete({ code: req.params.code.toUpperCase() });
@@ -263,27 +397,24 @@ router.delete('/courses/:code', async (req, res) => {
 router.post('/seed-courses', async (req, res) => {
     try {
         const allCourses = [
-            // ============ AGRICULTURE ============
+            // AGRICULTURE
             { code: 'AGR 101', name: 'Intro to Agriculture', faculties: ['Agriculture'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #15803d, #22c55e)', icon: 'fa-seedling', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'AGR 102', name: 'Crop Production', faculties: ['Agriculture'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #166534, #16a34a)', icon: 'fa-wheat-awn', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'AGR 103', name: 'Soil Science', faculties: ['Agriculture'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #854d0e, #a16207)', icon: 'fa-mountain', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'AGR 104', name: 'Animal Husbandry', faculties: ['Agriculture'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #78350f, #b45309)', icon: 'fa-cow', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ ARTS ============
+            // ARTS
             { code: 'ENG 101', name: 'Intro to Literature', faculties: ['Arts'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #7c3aed, #a78bfa)', icon: 'fa-book-open', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'ENG 102', name: 'Advanced Literature', faculties: ['Arts'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #6d28d9, #8b5cf6)', icon: 'fa-book', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PHL 101', name: 'Intro to Philosophy', faculties: ['Arts'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #4c1d95, #7c3aed)', icon: 'fa-brain', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PHL 102', name: 'Logic & Critical Thinking', faculties: ['Arts'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #5b21b6, #8b5cf6)', icon: 'fa-puzzle-piece', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'HIS 101', name: 'History of Nigeria', faculties: ['Arts'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #92400e, #d97706)', icon: 'fa-landmark', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'HIS 102', name: 'World History', faculties: ['Arts'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #b45309, #f59e0b)', icon: 'fa-globe', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ LAW ============
+            // LAW
             { code: 'JIL 101', name: 'Legal Methods', faculties: ['Law'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #1e3a8a)', icon: 'fa-scale-balanced', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'JIL 102', name: 'Constitutional Law', faculties: ['Law'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #1e40af)', icon: 'fa-gavel', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'PIL 101', name: 'Public Intl Law', faculties: ['Law'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #2563eb)', icon: 'fa-globe-americas', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'PIL 102', name: 'Private Intl Law', faculties: ['Law'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #172554, #1d4ed8)', icon: 'fa-handshake', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            
-            // ============ SCIENCE ============
+            // SCIENCE
             { code: 'BIO 101', name: 'General Biology I', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #14532d, #22c55e)', icon: 'fa-dna', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'BIO 102', name: 'General Biology II', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #166534, #16a34a)', icon: 'fa-leaf', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'CHM 101', name: 'General Chemistry I', faculties: ['Science', 'Pharmacy', 'Technology', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #701a75, #c026d3)', icon: 'fa-flask-vial', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
@@ -294,8 +425,7 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'PHY 102', name: 'General Physics II', faculties: ['Science', 'Technology', 'Computing'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #164e63, #22d3ee)', icon: 'fa-magnet', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PHY 103', name: 'Physics for Life Sci I', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #155e75, #06b6d4)', icon: 'fa-wave-square', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PHY 104', name: 'Physics for Life Sci II', faculties: ['Science', 'Pharmacy', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #0e7490, #67e8f9)', icon: 'fa-radiation', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ SOCIAL SCIENCES ============
+            // SOCIAL SCIENCES
             { code: 'ECO 101', name: 'Principles of Economics', faculties: ['Social Sciences', 'Administration'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #713f12, #ca8a04)', icon: 'fa-chart-line', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'ECO 102', name: 'Microeconomics', faculties: ['Social Sciences', 'Administration'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #854d0e, #eab308)', icon: 'fa-chart-pie', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'POL 101', name: 'Intro to Politics', faculties: ['Social Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #991b1b, #ef4444)', icon: 'fa-flag', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
@@ -304,89 +434,73 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'SOC 102', name: 'Social Institutions', faculties: ['Social Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #6b21a8, #c026d3)', icon: 'fa-users-gear', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PSY 101', name: 'Intro to Psychology', faculties: ['Social Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #831843, #db2777)', icon: 'fa-brain', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'PSY 102', name: 'Developmental Psych', faculties: ['Social Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #9d174d, #ec4899)', icon: 'fa-comments', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ EDUCATION ============
+            // EDUCATION
             { code: 'EDU 101', name: 'Foundations of Education', faculties: ['Education'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e3a8a, #6366f1)', icon: 'fa-chalkboard-teacher', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'EDU 102', name: 'Educational Psychology', faculties: ['Education'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #3730a3, #818cf8)', icon: 'fa-brain', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'EDC 101', name: 'Curriculum Studies', faculties: ['Education'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #312e81, #6366f1)', icon: 'fa-book-open', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'EDC 102', name: 'Instructional Methods', faculties: ['Education'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #4338ca, #8b5cf6)', icon: 'fa-chalkboard', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'EDP 101', name: 'Educational Planning', faculties: ['Education'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1d4ed8, #60a5fa)', icon: 'fa-clipboard-list', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'EDP 102', name: 'Educational Admin', faculties: ['Education'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #2563eb, #93c5fd)', icon: 'fa-building', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ PHARMACY ============
+            // PHARMACY
             { code: 'PCY 101', name: 'Intro to Pharmacy', faculties: ['Pharmacy'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #064e3b, #10b981)', icon: 'fa-capsules', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'PCY 102', name: 'Pharmacy Practice', faculties: ['Pharmacy'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #065f46, #34d399)', icon: 'fa-prescription', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            
-            // ============ TECHNOLOGY ============
+            // TECHNOLOGY
             { code: 'GET 101', name: 'Engineering Drawing I', faculties: ['Technology'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #475569)', icon: 'fa-draw-polygon', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'GET 102', name: 'Engineering Drawing II', faculties: ['Technology'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #334155, #64748b)', icon: 'fa-compass-drafting', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ ADMINISTRATION ============
+            // ADMINISTRATION
             { code: 'BUS 101', name: 'Intro to Business', faculties: ['Administration'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #1e40af)', icon: 'fa-briefcase', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'BUS 102', name: 'Business Environment', faculties: ['Administration'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #2563eb)', icon: 'fa-building', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'ACC 101', name: 'Principles of Accounting', faculties: ['Administration'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #0891b2)', icon: 'fa-calculator', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'ACC 102', name: 'Financial Accounting', faculties: ['Administration'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #06b6d4)', icon: 'fa-file-invoice-dollar', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ ENVIRONMENTAL DESIGN ============
+            // ENVIRONMENTAL DESIGN
             { code: 'ARC 101', name: 'Architectural Design', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #292524, #78716c)', icon: 'fa-building', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'ARC 102', name: 'Building Technology', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #44403c, #a8a29e)', icon: 'fa-hammer', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'URP 101', name: 'Urban Planning', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #475569)', icon: 'fa-city', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'URP 102', name: 'Regional Planning', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #334155, #64748b)', icon: 'fa-map', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'QSV 101', name: 'Quantity Surveying', faculties: ['Environmental Design and Management'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #0369a1)', icon: 'fa-ruler-combined', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'QSV 102', name: 'Construction Technology', faculties: ['Environmental Design and Management'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #0284c7)', icon: 'fa-hard-hat', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ BASIC MEDICAL SCIENCES ============
+            // BASIC MEDICAL SCIENCES
             { code: 'ANA 101', name: 'Human Anatomy', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #7f1d1d, #dc2626)', icon: 'fa-bone', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'ANA 102', name: 'Gross Anatomy', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #991b1b, #ef4444)', icon: 'fa-skeleton', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'PHS 101', name: 'Physiology', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #701a75, #c026d3)', icon: 'fa-heart-pulse', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'PHS 102', name: 'Systems Physiology', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #86198f, #d946ef)', icon: 'fa-lungs', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'BCH 101', name: 'Biochemistry', faculties: ['Basic Medical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #064e3b, #10b981)', icon: 'fa-vial', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'BCH 102', name: 'Metabolism', faculties: ['Basic Medical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #065f46, #34d399)', icon: 'fa-microscope', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            
-            // ============ CLINICAL SCIENCES ============
+            // CLINICAL SCIENCES
             { code: 'MED 101', name: 'Intro to Medicine', faculties: ['Clinical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e3a8a, #3b82f6)', icon: 'fa-stethoscope', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             { code: 'MED 102', name: 'Clinical Methods', faculties: ['Clinical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e40af, #60a5fa)', icon: 'fa-user-doctor', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             { code: 'SUR 101', name: 'Principles of Surgery', faculties: ['Clinical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #475569)', icon: 'fa-scalpel', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             { code: 'SUR 102', name: 'Surgical Techniques', faculties: ['Clinical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #334155, #64748b)', icon: 'fa-kit-medical', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             { code: 'OBS 101', name: 'Obstetrics', faculties: ['Clinical Sciences'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #831843, #db2777)', icon: 'fa-baby', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
             { code: 'OBS 102', name: 'Gynecology', faculties: ['Clinical Sciences'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #9d174d, #ec4899)', icon: 'fa-female', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 30, timeLimit: 25 }, examSettings: { numberOfQuestions: 60, timeLimit: 45 } },
-            
-            // ============ DENTISTRY ============
+            // DENTISTRY
             { code: 'DEN 101', name: 'Dental Anatomy', faculties: ['Dentistry'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e3a8a, #6366f1)', icon: 'fa-tooth', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'DEN 102', name: 'Oral Biology', faculties: ['Dentistry'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e40af, #818cf8)', icon: 'fa-teeth', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'ORA 101', name: 'Oral Health', faculties: ['Dentistry'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #3730a3, #8b5cf6)', icon: 'fa-teeth-open', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
             { code: 'ORA 102', name: 'Preventive Dentistry', faculties: ['Dentistry'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #4338ca, #a78bfa)', icon: 'fa-shield-virus', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 40 } },
-            
-            // ============ COMPUTING ============
+            // COMPUTING
             { code: 'COS 101', name: 'Intro to Computing', faculties: ['Computing', 'Technology'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #3b82f6)', icon: 'fa-laptop-code', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'COS 102', name: 'Programming Fundamentals', faculties: ['Computing', 'Technology'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #6366f1)', icon: 'fa-code', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'STA 111', name: 'Intro to Statistics I', faculties: ['Computing'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e3a8a, #8b5cf6)', icon: 'fa-chart-bar', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'STA 112', name: 'Intro to Statistics II', faculties: ['Computing'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e40af, #a78bfa)', icon: 'fa-table', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
             { code: 'STA 121', name: 'Statistical Methods I', faculties: ['Computing'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #3730a3, #c4b5fd)', icon: 'fa-chart-simple', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            
-            // ============ GENERAL STUDIES (ALL 15 FACULTIES) ============
+            // GENERAL STUDIES
             { code: 'GST 111', name: 'Use of English I', faculties: ['Agriculture', 'Arts', 'Law', 'Science', 'Social Sciences', 'Education', 'Pharmacy', 'Technology', 'Administration', 'Environmental Design and Management', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry', 'Computing', 'General Studies'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #6366f1)', icon: 'fa-language', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
             { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture', 'Arts', 'Law', 'Science', 'Social Sciences', 'Education', 'Pharmacy', 'Technology', 'Administration', 'Environmental Design and Management', 'Basic Medical Sciences', 'Clinical Sciences', 'Dentistry', 'Computing', 'General Studies'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
         ];
 
         let count = 0;
-        const seededCourses = [];
         for (const c of allCourses) {
-            const facultyList = c.faculties || [c.faculty];
-            await Course.findOneAndUpdate({ code: c.code }, { code: c.code, name: c.name, faculty: facultyList[0], faculties: facultyList, semester: c.semester, level: c.level, mode: 'both', theme: c.theme, testSettings: c.testSettings, examSettings: c.examSettings, isActive: true }, { upsert: true, new: true });
-            seededCourses.push({ code: c.code, faculties: facultyList.length });
+            await Course.findOneAndUpdate({ code: c.code }, { ...c, faculty: c.faculties[0], mode: 'both', isActive: true }, { upsert: true, new: true });
             count++;
         }
-        const totalAssignments = seededCourses.reduce((sum, c) => sum + c.faculties, 0);
-        res.json({ success: true, message: `${count} courses seeded with themes across ${totalAssignments} faculty assignments`, courses: seededCourses.map(c => c.code), summary: { totalCourses: count, totalFacultyAssignments: totalAssignments, multiFacultyCourses: seededCourses.filter(c => c.faculties > 1).length } });
+        res.json({ success: true, message: `${count} courses seeded with themes`, totalCourses: count });
     } catch (error) {
-        console.error('Seed error:', error);
         res.status(500).json({ error: 'Failed to seed courses: ' + error.message });
     }
 });
 
-// ==================== DASHBOARD, STATS, USERS, NOTIFICATIONS ====================
-
+// ==================== DASHBOARD ====================
 router.get('/dashboard', async (req, res) => {
     try {
         const totalCourses = await Course.countDocuments();
@@ -400,61 +514,55 @@ router.get('/dashboard', async (req, res) => {
             const testReady = testCount >= course.testSettings.numberOfQuestions;
             const examReady = examCount >= course.examSettings.numberOfQuestions;
             if (testReady && examReady) coursesReady++;
-            else coursesNotReady.push({ code: course.code, name: course.name, faculty: course.faculty, faculties: course.faculties || [course.faculty], test: `${testCount}/${course.testSettings.numberOfQuestions}`, exam: `${examCount}/${course.examSettings.numberOfQuestions}`, testReady, examReady });
+            else coursesNotReady.push({ code: course.code, name: course.name, faculty: course.faculty, test: `${testCount}/${course.testSettings.numberOfQuestions}`, exam: `${examCount}/${course.examSettings.numberOfQuestions}`, testReady, examReady });
         }
         coursesNotReady.sort((a, b) => a.faculty.localeCompare(b.faculty));
         res.json({ success: true, totalCourses, coursesReady, coursesNotReady: coursesNotReady.slice(0, 20), totalNotReady: coursesNotReady.length, totalTestQuestions, totalExamQuestions, totalUsers: await User.countDocuments(), readinessPercentage: totalCourses > 0 ? Math.round((coursesReady / totalCourses) * 100) : 0 });
     } catch (error) { res.status(500).json({ error: 'Failed to load dashboard' }); }
 });
 
+// ==================== STATS ====================
 router.get('/stats', async (req, res) => {
     try {
-        const totalUsers = await User.countDocuments();
-        const totalQuestions = await Question.countDocuments();
-        const totalTestQuestions = await Question.countDocuments({ mode: 'test' });
-        const totalExamQuestions = await Question.countDocuments({ mode: 'exam' });
-        const totalCourses = await Course.countDocuments();
-        const totalNotifications = await Notification.countDocuments();
-        res.json({ success: true, totalUsers, totalQuestions, totalTestQuestions, totalExamQuestions, totalCourses, totalNotifications });
+        res.json({ success: true, totalUsers: await User.countDocuments(), totalQuestions: await Question.countDocuments(), totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }), totalCourses: await Course.countDocuments(), totalNotifications: await Notification.countDocuments() });
     } catch (error) { res.status(500).json({ error: 'Failed to load stats' }); }
 });
 
+// ==================== USERS ====================
 router.get('/users', async (req, res) => {
-    try {
-        const users = await User.find().select('-password -securityAnswer').sort({ createdAt: -1 });
-        res.json({ success: true, users });
-    } catch (error) { res.status(500).json({ error: 'Failed to load users' }); }
+    try { res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); } catch (error) { res.status(500).json({ error: 'Failed to load users' }); }
 });
 
 router.delete('/users/:id', async (req, res) => {
-    try { await Notification.deleteMany({ user: req.params.id }); await User.findByIdAndDelete(req.params.id); res.json({ success: true, message: 'User deleted' }); } catch (error) { res.status(500).json({ error: 'Failed to delete user' }); }
+    try { await Notification.deleteMany({ user: req.params.id }); await User.findByIdAndDelete(req.params.id); res.json({ success: true, message: 'User deleted' }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 router.put('/users/:id/toggle-admin', async (req, res) => {
     try {
         const user = await User.findById(req.params.id);
-        if (!user) return res.status(404).json({ error: 'User not found' });
+        if (!user) return res.status(404).json({ error: 'Not found' });
         user.isAdmin = !user.isAdmin; await user.save();
-        res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'an admin' : 'a regular user'}`, isAdmin: user.isAdmin });
-    } catch (error) { res.status(500).json({ error: 'Failed to toggle admin' }); }
+        res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'admin' : 'user'}` });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
+// ==================== NOTIFICATIONS ====================
 router.post('/notifications/test', async (req, res) => {
     try {
         const { title, message, type } = req.body;
-        const notification = await Notification.create({ user: req.user._id, title: title || 'Test', message: message || 'Test', type: type || 'info' });
-        res.status(201).json({ success: true, notification });
-    } catch (error) { res.status(500).json({ error: 'Failed to send notification' }); }
+        const n = await Notification.create({ user: req.user._id, title: title || 'Test', message: message || 'Test', type: type || 'info' });
+        res.status(201).json({ success: true, notification: n });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 router.post('/notifications/global', async (req, res) => {
     try {
         const { title, message, type } = req.body;
         const users = await User.find({}, '_id');
-        const notifications = users.map(user => ({ user: user._id, title: title || '📢 Announcement', message: message || 'Update!', type: type || 'update', isGlobal: true }));
+        const notifications = users.map(u => ({ user: u._id, title: title || '📢 Announcement', message: message || 'Update!', type: type || 'update', isGlobal: true }));
         if (notifications.length > 0) await Notification.insertMany(notifications);
         res.status(201).json({ success: true, message: `Sent to ${notifications.length} users`, recipientCount: notifications.length });
-    } catch (error) { res.status(500).json({ error: 'Failed to send global notification' }); }
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 module.exports = router;
