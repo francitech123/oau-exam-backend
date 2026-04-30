@@ -71,7 +71,7 @@ router.post('/register', async (req, res) => {
         try {
             await Notification.create({
                 user: user._id,
-                title: '🎉 Welcome to OAU Exam Plug!',
+                title: '🎉 Welcome to OAU Exam Cbt Practice!',
                 message: `Welcome ${fullName.split(' ')[0]}! Start practicing for your exams today. 14 faculties with 100 level courses available.`,
                 type: 'success'
             });
