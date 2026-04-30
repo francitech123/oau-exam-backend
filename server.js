@@ -37,7 +37,7 @@ app.use(helmet({
 }));
 
 app.use(cors({
-    origin: ['https://oau-exam-plug.vercel.app', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:3000'],
+    origin: ['https://oau-exam-cbt-practice.vercel.app', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:3000'],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization']
@@ -73,7 +73,7 @@ app.get('/api/health', (req, res) => {
 
 // ==================== ROOT ====================
 app.get('/', (req, res) => {
-    res.json({ name: 'OAU Exam Plug API', version: '2.0.0' });
+    res.json({ name: 'OAU Exam Cbt Practice API', version: '2.0.0' });
 });
 
 // ==================== 404 ====================
