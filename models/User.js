@@ -19,11 +19,20 @@ const userSchema = new mongoose.Schema({
     currentStreak: { type: Number, default: 0 },
     longestStreak: { type: Number, default: 0 },
     lastActive: { type: Date, default: Date.now },
+    averageScore: { type: Number, default: 0 },
     scores: [{
         course: String,
         score: Number,
         totalQuestions: Number,
+        percentage: Number,
         mode: { type: String, enum: ['exam', 'test'] },
+        answers: [{ type: Number }],
+        questions: [{
+            text: String,
+            options: [String],
+            correctOption: Number,
+            explanation: String
+        }],
         date: { type: Date, default: Date.now }
     }],
     achievements: [{
@@ -51,8 +60,11 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
 
 userSchema.methods.getAverageScore = function() {
     if (!this.scores.length) return 0;
-    const sum = this.scores.reduce((acc, s) => acc + (s.score / s.totalQuestions * 100), 0);
-    return Math.round(sum / this.scores.length);
+    let totalPct = 0;
+    this.scores.forEach(s => {
+        totalPct += (s.percentage !== undefined ? s.percentage : (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0));
+    });
+    return Math.round(totalPct / this.scores.length);
 };
 
 module.exports = mongoose.model('User', userSchema);
