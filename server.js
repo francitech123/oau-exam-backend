@@ -19,6 +19,9 @@ const scoresRoutes = require('./routes/scores');
 
 const app = express();
 
+// ==================== TRUST PROXY (FIX FOR RENDER) ====================
+app.set('trust proxy', 1);
+
 // ==================== SECURITY ====================
 app.use(helmet({
     contentSecurityPolicy: {
