@@ -7,15 +7,14 @@ const router = express.Router();
 router.get('/stats', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('examsTaken testsTaken totalStudyTime currentStreak longestStreak scores achievements');
+            .select('examsTaken testsTaken totalStudyTime currentStreak longestStreak scores achievements averageScore');
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        // Calculate AVERAGE from all scores
+        // Calculate average from all scores
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
             const sumOfPercentages = user.scores.reduce((sum, s) => {
-                // Use stored percentage if available, otherwise calculate
                 const pct = s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
                 return sum + pct;
             }, 0);
@@ -28,7 +27,7 @@ router.get('/stats', protect, async (req, res) => {
             totalStudyTime: user.totalStudyTime || 0,
             currentStreak: user.currentStreak || 0,
             longestStreak: user.longestStreak || 0,
-            averageScore: averageScore,  // ← This is what dashboard shows
+            averageScore: averageScore,
             scores: user.scores || [],
             achievements: user.achievements || []
         });
@@ -36,6 +35,18 @@ router.get('/stats', protect, async (req, res) => {
     } catch (error) {
         console.error('Stats error:', error);
         res.status(500).json({ error: 'Failed to fetch stats' });
+    }
+});
+
+// Get user profile
+router.get('/profile', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id)
+            .select('-password -securityAnswer');
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        res.json({ success: true, user });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch profile' });
     }
 });
 
