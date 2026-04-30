@@ -1,58 +1,32 @@
 const express = require('express');
 const router = express.Router();
-const User = require('../models/User');
+const Score = require('../models/Score');
 const { protect } = require('../middleware/auth');
 
-// Add score after exam
-router.post('/add', protect, async (req, res) => {
+// Get user scores
+router.get('/my-scores', protect, async (req, res) => {
     try {
-        const { course, score, timeSpent } = req.body;
-        
-        const user = await User.findById(req.user._id);
-        if (!user) return res.status(404).json({ error: 'User not found' });
-        
-        // Count exam
-        user.examsTaken = (user.examsTaken || 0) + 1;
-        user.totalStudyTime = (user.totalStudyTime || 0) + Math.floor((timeSpent || 0) / 1000);
-        
-        // Save score
-        if (!user.scores) user.scores = [];
-        user.scores.push({
-            course: course || 'Unknown',
-            score: score || 0,
-            percentage: score || 0,
-            mode: 'exam',
-            date: new Date()
-        });
-        
-        // Update streak
-        const today = new Date().toDateString();
-        const lastStr = user.lastActive ? new Date(user.lastActive).toDateString() : null;
-        if (lastStr !== today) {
-            const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
-            user.currentStreak = (lastStr === yesterday.toDateString()) ? (user.currentStreak || 0) + 1 : 1;
-            if (user.currentStreak > (user.longestStreak || 0)) user.longestStreak = user.currentStreak;
-            user.lastActive = new Date();
-        }
-        
-        await user.save();
-        
-        console.log('✅ Score saved:', user.username, '-', course, '-', score + '%');
-        
-        res.json({ success: true, score: score, examsTaken: user.examsTaken });
+        const scores = await Score.find({ user: req.user._id })
+            .sort({ createdAt: -1 })
+            .limit(50)
+            .select('courseCode mode score total percentage timeSpent createdAt');
+        res.json({ success: true, scores });
     } catch (error) {
-        console.error('Score save error:', error);
-        res.status(500).json({ error: 'Failed to save score' });
+        res.status(500).json({ error: error.message });
     }
 });
 
-// Get all scores for a user
-router.get('/my', protect, async (req, res) => {
+// Get score by ID
+router.get('/:id', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id).select('scores examsTaken');
-        res.json({ scores: user.scores || [], examsTaken: user.examsTaken || 0 });
+        const score = await Score.findById(req.params.id);
+        if (!score) return res.status(404).json({ error: 'Score not found' });
+        if (score.user.toString() !== req.user._id.toString() && !req.user.isAdmin) {
+            return res.status(403).json({ error: 'Not authorized' });
+        }
+        res.json({ success: true, score });
     } catch (error) {
-        res.status(500).json({ error: 'Failed to get scores' });
+        res.status(500).json({ error: error.message });
     }
 });
 
