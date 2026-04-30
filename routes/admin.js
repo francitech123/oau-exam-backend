@@ -9,7 +9,6 @@ const { protect } = require('../middleware/auth');
 
 // ==================== PUBLIC ROUTES (No Auth Needed) ====================
 
-// Get all faculties with course counts
 router.get('/faculties', async (req, res) => {
     try {
         const courses = await Course.find({ isActive: true });
@@ -25,12 +24,9 @@ router.get('/faculties', async (req, res) => {
         });
         const faculties = Object.values(facultyMap).sort((a, b) => a.name.localeCompare(b.name));
         res.json({ success: true, faculties });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get courses by faculty and level
 router.get('/faculty-courses/:faculty/:level', async (req, res) => {
     try {
         const { faculty, level } = req.params;
@@ -50,12 +46,9 @@ router.get('/faculty-courses/:faculty/:level', async (req, res) => {
                 allowCalculator: c.allowCalculator || false
             }))
         });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get course details for entry card
 router.get('/course-detail/:courseCode', async (req, res) => {
     try {
         const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
@@ -75,12 +68,9 @@ router.get('/course-detail/:courseCode', async (req, res) => {
                 examReady: examCount >= course.examSettings.numberOfQuestions
             }
         });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get all levels that have courses
 router.get('/available-levels', async (req, res) => {
     try {
         const levels = await Course.distinct('level', { isActive: true });
@@ -88,75 +78,52 @@ router.get('/available-levels', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get questions for a course
 router.get('/questions/:courseCode/:mode', async (req, res) => {
     try {
         const { courseCode, mode } = req.params;
         const course = await Course.findOne({ code: courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Course not found' });
         const limit = mode === 'test' ? course.testSettings.numberOfQuestions : course.examSettings.numberOfQuestions;
-        const questions = await Question.find({
-            courseCode: courseCode.toUpperCase(), mode, isActive: true
-        }).select('-createdBy -__v').limit(limit).sort({ createdAt: -1 });
+        const questions = await Question.find({ courseCode: courseCode.toUpperCase(), mode, isActive: true }).select('-createdBy -__v').limit(limit).sort({ createdAt: -1 });
         res.json({
             success: true, questions,
             courseSettings: {
-                mode,
-                totalAvailable: await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode, isActive: true }),
-                required: limit,
-                timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit,
-                courseName: course.name,
-                allowCalculator: course.allowCalculator || false
+                mode, totalAvailable: await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode, isActive: true }),
+                required: limit, timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit,
+                courseName: course.name, allowCalculator: course.allowCalculator || false
             }
         });
     } catch (error) { res.status(500).json({ error: 'Failed to fetch questions' }); }
 });
 
-// Get random questions for exam/test (no repetition)
 router.get('/random-questions/:courseCode/:mode', async (req, res) => {
     try {
         const { courseCode, mode } = req.params;
         const course = await Course.findOne({ code: courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Course not found' });
         const limit = mode === 'test' ? course.testSettings.numberOfQuestions : course.examSettings.numberOfQuestions;
-        const allQuestions = await Question.find({
-            courseCode: courseCode.toUpperCase(), mode, isActive: true
-        }).select('-createdBy -__v');
+        const allQuestions = await Question.find({ courseCode: courseCode.toUpperCase(), mode, isActive: true }).select('-createdBy -__v');
         if (allQuestions.length < limit) {
-            return res.status(400).json({
-                error: `Not enough questions. Available: ${allQuestions.length}, Required: ${limit}`,
-                available: allQuestions.length, required: limit
-            });
+            return res.status(400).json({ error: `Not enough questions. Available: ${allQuestions.length}, Required: ${limit}`, available: allQuestions.length, required: limit });
         }
         const shuffled = [...allQuestions];
-        for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-        }
+        for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
         const selected = shuffled.slice(0, limit);
         res.json({
             success: true, questions: selected,
-            courseSettings: {
-                mode, required: limit,
-                timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit,
-                totalAvailable: allQuestions.length,
-                allowCalculator: course.allowCalculator || false
-            }
+            courseSettings: { mode, required: limit, timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit, totalAvailable: allQuestions.length, allowCalculator: course.allowCalculator || false }
         });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get course settings
 router.get('/course-settings/:courseCode', async (req, res) => {
     try {
         const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Course not found' });
         res.json({
-            success: true,
-            course: {
+            success: true, course: {
                 code: course.code, name: course.name, faculty: course.faculty,
-                faculties: course.faculties || [], mode: course.mode,
-                theme: course.theme || {},
+                faculties: course.faculties || [], mode: course.mode, theme: course.theme || {},
                 allowCalculator: course.allowCalculator || false,
                 testSettings: course.testSettings, examSettings: course.examSettings
             }
@@ -164,7 +131,6 @@ router.get('/course-settings/:courseCode', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Check question count
 router.get('/questions/check/:courseCode', async (req, res) => {
     try {
         const courseCode = req.params.courseCode.toUpperCase();
@@ -184,13 +150,12 @@ router.get('/questions/check/:courseCode', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== PROTECTED ROUTES (Auth Required) ====================
+// ==================== PROTECTED ROUTES ====================
 router.use(protect);
 
 // ==================== DUPLICATE DETECTION ====================
-
 function calculateSimilarity(str1, str2) {
-    const stopWords = ['the','is','a','an','of','in','to','and','or','for','on','at','by','what','which','are','does','not'];
+    const stopWords = ['the','is','a','an','of','in','to','and','or','for','on','at','by','what','which','are','does','not','this','that','with','from'];
     const words1 = str1.split(/\s+/).filter(w => !stopWords.includes(w) && w.length > 1);
     const words2 = str2.split(/\s+/).filter(w => !stopWords.includes(w) && w.length > 1);
     if (words1.length === 0 || words2.length === 0) return 0;
@@ -224,21 +189,47 @@ router.post('/questions/check-duplicate', async (req, res) => {
         const newText = text.toLowerCase().trim();
         const duplicates = [];
         for (const q of existingQuestions) {
-            const existingText = q.text.toLowerCase().trim();
-            const similarity = calculateSimilarity(newText, existingText);
-            if (similarity >= 70) {
-                duplicates.push({ questionId: q._id, text: q.text.substring(0, 100) + '...', similarity: Math.round(similarity) });
-            }
+            const similarity = calculateSimilarity(newText, q.text.toLowerCase().trim());
+            if (similarity >= 70) duplicates.push({ questionId: q._id, text: q.text.substring(0, 100) + '...', similarity: Math.round(similarity) });
         }
-        res.json({
-            success: true, isDuplicate: duplicates.length > 0, duplicates,
-            message: duplicates.length > 0 ? `⚠️ Found ${duplicates.length} similar question(s)` : '✅ No duplicates found'
-        });
+        res.json({ success: true, isDuplicate: duplicates.length > 0, duplicates, message: duplicates.length > 0 ? `⚠️ Found ${duplicates.length} similar question(s)` : '✅ No duplicates found' });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// ==================== VALIDATE BULK QUESTIONS ====================
+router.post('/questions/validate-bulk', async (req, res) => {
+    try {
+        const { questions, courseCode } = req.body;
+        if (!questions) return res.json({ valid: false, error: 'No questions provided', issues: [] });
+        let parsed;
+        try { parsed = typeof questions === 'string' ? JSON.parse(questions) : questions; }
+        catch (e) { return res.json({ valid: false, error: 'Invalid JSON format: ' + e.message, issues: [{ type: 'parse_error', message: e.message }] }); }
+        if (!Array.isArray(parsed)) return res.json({ valid: false, error: 'Questions must be a JSON array', issues: [] });
+        if (parsed.length < 1) return res.json({ valid: false, error: 'At least 1 question required', issues: [] });
+        const issues = [], duplicates = [];
+        let validCount = 0;
+        const existingQuestions = courseCode ? await Question.find({ courseCode: courseCode.toUpperCase(), isActive: true }).select('text') : [];
+        for (let i = 0; i < parsed.length; i++) {
+            const q = parsed[i], qNum = i + 1;
+            if (!q.text || typeof q.text !== 'string' || q.text.trim().length < 5) { issues.push({ index: i, questionNum: qNum, type: 'missing_text', message: `Question ${qNum}: Missing or too short text` }); continue; }
+            if (!q.options || !Array.isArray(q.options) || q.options.length < 2) { issues.push({ index: i, questionNum: qNum, type: 'missing_options', message: `Question ${qNum}: Must have at least 2 options` }); continue; }
+            if (q.options.length > 6) { issues.push({ index: i, questionNum: qNum, type: 'too_many_options', message: `Question ${qNum}: Maximum 6 options` }); continue; }
+            if (q.correctOption === undefined || q.correctOption === null || typeof q.correctOption !== 'number' || q.correctOption < 0 || q.correctOption >= q.options.length) { issues.push({ index: i, questionNum: qNum, type: 'invalid_answer', message: `Question ${qNum}: correctOption must be 0-${q.options.length-1}` }); continue; }
+            if (!q.mode || !['exam', 'test'].includes(q.mode)) { issues.push({ index: i, questionNum: qNum, type: 'missing_mode', message: `Question ${qNum}: mode must be "exam" or "test"` }); continue; }
+            if (existingQuestions.length > 0) {
+                const newText = q.text.toLowerCase().trim();
+                for (const existing of existingQuestions) {
+                    const similarity = calculateSimilarity(newText, existing.text.toLowerCase().trim());
+                    if (similarity >= 70) { duplicates.push({ index: i, questionNum: qNum, text: q.text.substring(0, 80), existingText: existing.text.substring(0, 80), similarity: Math.round(similarity) }); break; }
+                }
+            }
+            validCount++;
+        }
+        res.json({ valid: issues.length === 0 && duplicates.length === 0, totalQuestions: parsed.length, validCount, issueCount: issues.length, duplicateCount: duplicates.length, issues: issues.slice(0, 20), duplicates: duplicates.slice(0, 20), message: issues.length === 0 && duplicates.length === 0 ? `✅ All ${validCount} questions valid` : `⚠️ ${issues.length} issue(s), ${duplicates.length} duplicate(s)` });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 // ==================== QUESTION BANK ====================
-
 router.get('/question-bank/:courseCode', async (req, res) => {
     try {
         const { courseCode } = req.params;
@@ -246,34 +237,20 @@ router.get('/question-bank/:courseCode', async (req, res) => {
         const filter = { courseCode: courseCode.toUpperCase(), isActive: true };
         if (mode) filter.mode = mode;
         const total = await Question.countDocuments(filter);
-        const questions = await Question.find(filter).select('-__v').sort({ createdAt: -1 })
-            .skip((page - 1) * limit).limit(parseInt(limit));
+        const questions = await Question.find(filter).select('-__v').sort({ createdAt: -1 }).skip((page-1)*limit).limit(parseInt(limit));
         const testCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'test', isActive: true });
         const examCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'exam', isActive: true });
         const course = await Course.findOne({ code: courseCode.toUpperCase() });
-        res.json({
-            success: true, courseCode, questions,
-            pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) },
-            summary: {
-                test: { available: testCount, required: course?.testSettings?.numberOfQuestions || 20 },
-                exam: { available: examCount, required: course?.examSettings?.numberOfQuestions || 40 }
-            }
-        });
+        res.json({ success: true, courseCode, questions, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total/limit) }, summary: { test: { available: testCount, required: course?.testSettings?.numberOfQuestions || 20 }, exam: { available: examCount, required: course?.examSettings?.numberOfQuestions || 40 } } });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 // ==================== QUESTION MANAGEMENT ====================
-
 router.post('/questions', async (req, res) => {
     try {
         const { courseCode, mode, text, options, correctOption, hint, explanation } = req.body;
-        if (!courseCode || !mode || !text || !options || correctOption === undefined)
-            return res.status(400).json({ error: 'Missing required fields' });
-        const question = await Question.create({
-            courseCode: courseCode.trim().toUpperCase(), mode, text: text.trim(),
-            options: options.map(o => o.trim()), correctOption, hint: hint || '',
-            explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true
-        });
+        if (!courseCode || !mode || !text || !options || correctOption === undefined) return res.status(400).json({ error: 'Missing required fields' });
+        const question = await Question.create({ courseCode: courseCode.trim().toUpperCase(), mode, text: text.trim(), options: options.map(o => o.trim()), correctOption, hint: hint || '', explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true });
         res.status(201).json({ success: true, question });
     } catch (error) { res.status(500).json({ error: 'Failed to add question' }); }
 });
@@ -281,44 +258,24 @@ router.post('/questions', async (req, res) => {
 router.post('/questions/test', async (req, res) => {
     try {
         const { courseCode, text, options, correctOption, hint, explanation } = req.body;
-        if (!courseCode || !text || !options || correctOption === undefined)
-            return res.status(400).json({ error: 'Missing required fields' });
+        if (!courseCode || !text || !options || correctOption === undefined) return res.status(400).json({ error: 'Missing required fields' });
         const course = await Course.findOne({ code: courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Course not found' });
-        const question = await Question.create({
-            courseCode: courseCode.trim().toUpperCase(), mode: 'test', text: text.trim(),
-            options: options.map(o => o.trim()), correctOption, hint: hint || '',
-            explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true
-        });
+        const question = await Question.create({ courseCode: courseCode.trim().toUpperCase(), mode: 'test', text: text.trim(), options: options.map(o => o.trim()), correctOption, hint: hint || '', explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true });
         const testCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'test', isActive: true });
-        res.status(201).json({
-            success: true, question, progress: `${testCount}/${course.testSettings.numberOfQuestions}`,
-            warning: testCount < course.testSettings.numberOfQuestions
-                ? `⚠️ Need ${course.testSettings.numberOfQuestions} test questions, have ${testCount}`
-                : `✅ Test questions complete`
-        });
+        res.status(201).json({ success: true, question, progress: `${testCount}/${course.testSettings.numberOfQuestions}`, warning: testCount < course.testSettings.numberOfQuestions ? `⚠️ Need ${course.testSettings.numberOfQuestions} test questions` : `✅ Complete` });
     } catch (error) { res.status(500).json({ error: 'Failed to add test question' }); }
 });
 
 router.post('/questions/exam', async (req, res) => {
     try {
         const { courseCode, text, options, correctOption, hint, explanation } = req.body;
-        if (!courseCode || !text || !options || correctOption === undefined)
-            return res.status(400).json({ error: 'Missing required fields' });
+        if (!courseCode || !text || !options || correctOption === undefined) return res.status(400).json({ error: 'Missing required fields' });
         const course = await Course.findOne({ code: courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Course not found' });
-        const question = await Question.create({
-            courseCode: courseCode.trim().toUpperCase(), mode: 'exam', text: text.trim(),
-            options: options.map(o => o.trim()), correctOption, hint: hint || '',
-            explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true
-        });
+        const question = await Question.create({ courseCode: courseCode.trim().toUpperCase(), mode: 'exam', text: text.trim(), options: options.map(o => o.trim()), correctOption, hint: hint || '', explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true });
         const examCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), mode: 'exam', isActive: true });
-        res.status(201).json({
-            success: true, question, progress: `${examCount}/${course.examSettings.numberOfQuestions}`,
-            warning: examCount < course.examSettings.numberOfQuestions
-                ? `⚠️ Need ${course.examSettings.numberOfQuestions} exam questions, have ${examCount}`
-                : `✅ Exam questions complete`
-        });
+        res.status(201).json({ success: true, question, progress: `${examCount}/${course.examSettings.numberOfQuestions}`, warning: examCount < course.examSettings.numberOfQuestions ? `⚠️ Need ${course.examSettings.numberOfQuestions} exam questions` : `✅ Complete` });
     } catch (error) { res.status(500).json({ error: 'Failed to add exam question' }); }
 });
 
@@ -326,17 +283,12 @@ router.post('/questions/bulk', async (req, res) => {
     try {
         const { questions } = req.body;
         if (!Array.isArray(questions)) return res.status(400).json({ error: 'Must be array' });
-        let added = 0, failed = 0;
-        const errors = [];
+        let added = 0, failed = 0; const errors = [];
         for (const q of questions) {
             try {
                 const course = await Course.findOne({ code: q.courseCode.toUpperCase() });
                 if (!course) { errors.push(`Course ${q.courseCode} not found`); failed++; continue; }
-                await Question.create({
-                    courseCode: q.courseCode.toUpperCase(), mode: q.mode || 'exam', text: q.text,
-                    options: q.options, correctOption: q.correctOption, hint: q.hint || '',
-                    explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true
-                });
+                await Question.create({ courseCode: q.courseCode.toUpperCase(), mode: q.mode || 'exam', text: q.text, options: q.options, correctOption: q.correctOption, hint: q.hint || '', explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true });
                 added++;
             } catch(e) { errors.push(e.message); failed++; }
         }
@@ -348,28 +300,25 @@ router.put('/questions/:id', async (req, res) => {
     try {
         const { text, options, correctOption, hint, explanation, mode } = req.body;
         const updateData = {};
-        if (text) updateData.text = text;
-        if (options) updateData.options = options;
+        if (text) updateData.text = text; if (options) updateData.options = options;
         if (correctOption !== undefined) updateData.correctOption = correctOption;
-        if (hint !== undefined) updateData.hint = hint;
-        if (explanation !== undefined) updateData.explanation = explanation;
+        if (hint !== undefined) updateData.hint = hint; if (explanation !== undefined) updateData.explanation = explanation;
         if (mode) updateData.mode = mode;
         const question = await Question.findByIdAndUpdate(req.params.id, updateData, { new: true });
-        if (!question) return res.status(404).json({ error: 'Question not found' });
+        if (!question) return res.status(404).json({ error: 'Not found' });
         res.json({ success: true, question });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.delete('/questions/:id', async (req, res) => {
     try { await Question.findByIdAndDelete(req.params.id); res.json({ success: true, message: 'Deleted' }); }
-    catch (error) { res.status(500).json({ error: 'Failed to delete' }); }
+    catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 router.post('/questions/delete-bulk', async (req, res) => {
     try {
         const { questionIds } = req.body;
-        if (!Array.isArray(questionIds) || questionIds.length === 0)
-            return res.status(400).json({ error: 'Provide questionIds array' });
+        if (!Array.isArray(questionIds) || questionIds.length === 0) return res.status(400).json({ error: 'Provide questionIds array' });
         const result = await Question.deleteMany({ _id: { $in: questionIds } });
         res.json({ success: true, deleted: result.deletedCount });
     } catch (error) { res.status(500).json({ error: error.message }); }
@@ -381,19 +330,11 @@ router.get('/questions/stats/:courseCode', async (req, res) => {
         if (!course) return res.status(404).json({ error: 'Course not found' });
         const testCount = await Question.countDocuments({ courseCode: req.params.courseCode.toUpperCase(), mode: 'test', isActive: true });
         const examCount = await Question.countDocuments({ courseCode: req.params.courseCode.toUpperCase(), mode: 'exam', isActive: true });
-        res.json({
-            success: true, courseCode: course.code, courseName: course.name,
-            requirements: {
-                test: { required: course.testSettings.numberOfQuestions, available: testCount, ready: testCount >= course.testSettings.numberOfQuestions },
-                exam: { required: course.examSettings.numberOfQuestions, available: examCount, ready: examCount >= course.examSettings.numberOfQuestions }
-            },
-            timers: { test: `${course.testSettings.timeLimit} minutes`, exam: `${course.examSettings.timeLimit} minutes` }
-        });
+        res.json({ success: true, courseCode: course.code, courseName: course.name, requirements: { test: { required: course.testSettings.numberOfQuestions, available: testCount, ready: testCount >= course.testSettings.numberOfQuestions }, exam: { required: course.examSettings.numberOfQuestions, available: examCount, ready: examCount >= course.examSettings.numberOfQuestions } }, timers: { test: `${course.testSettings.timeLimit} minutes`, exam: `${course.examSettings.timeLimit} minutes` } });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 // ==================== COURSE MANAGEMENT ====================
-
 router.get('/courses', async (req, res) => {
     try {
         const courses = await Course.find().sort({ faculty: 1, code: 1 });
@@ -403,54 +344,54 @@ router.get('/courses', async (req, res) => {
             return { ...course.toObject(), questionCounts: { test: testCount, exam: examCount } };
         }));
         res.json({ success: true, courses: enrichedCourses });
-    } catch (error) { res.status(500).json({ error: 'Failed to fetch courses' }); }
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 router.post('/courses', async (req, res) => {
     try {
-        const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit,
-            examNumberOfQuestions, examTimeLimit, theme, allowCalculator } = req.body;
+        const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator } = req.body;
         const facultyList = Array.isArray(faculties) ? faculties : [faculties];
-        const primaryFaculty = facultyList[0] || 'General Studies';
-        const course = await Course.findOneAndUpdate(
-            { code: code.trim().toUpperCase() },
-            {
-                code: code.trim().toUpperCase(), name, faculty: primaryFaculty, faculties: facultyList,
-                semester: semester || 'first', level: level || '100', mode: mode || 'both',
-                allowCalculator: allowCalculator || false,
-                theme: theme || { gradient: 'linear-gradient(135deg, #1e3a8a, #3b82f6)', icon: 'fa-file-alt', textColor: '#ffffff' },
-                testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 },
-                examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 },
-                isActive: true
-            },
-            { upsert: true, new: true }
-        );
-        res.status(201).json({ success: true, course, message: `✅ ${course.code} saved for ${facultyList.length} faculties` });
-    } catch (error) { res.status(500).json({ error: 'Failed to save course' }); }
+        const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: facultyList[0] || 'General Studies', faculties: facultyList, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg, #1e3a8a, #3b82f6)', icon: 'fa-file-alt', textColor: '#ffffff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true });
+        res.status(201).json({ success: true, course });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.post('/courses/with-questions', async (req, res) => {
+    try {
+        const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator, questions } = req.body;
+        const facultyList = Array.isArray(faculties) ? faculties : [faculties];
+        const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: facultyList[0] || 'General Studies', faculties: facultyList, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg, #1e3a8a, #3b82f6)', icon: 'fa-file-alt', textColor: '#ffffff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true });
+        let qAdded = 0, qFailed = 0; const errs = [];
+        if (questions && Array.isArray(questions)) {
+            for (const q of questions) {
+                try {
+                    await Question.create({ courseCode: code.trim().toUpperCase(), mode: q.mode || 'exam', text: q.text.trim(), options: q.options.map(o => typeof o === 'string' ? o.trim() : o), correctOption: q.correctOption, hint: q.hint || '', explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true });
+                    qAdded++;
+                } catch(e) { qFailed++; if (errs.length < 5) errs.push(e.message); }
+            }
+        }
+        res.status(201).json({ success: true, course, questionsAdded: qAdded, questionsFailed: qFailed, errors: errs.slice(0, 5), message: `✅ ${course.code} created • ${qAdded} questions added` });
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.put('/courses/:code/settings', async (req, res) => {
     try {
         const { mode, testSettings, examSettings, faculties, theme, allowCalculator } = req.body;
         const updateData = {};
-        if (mode) updateData.mode = mode;
-        if (testSettings) updateData.testSettings = testSettings;
+        if (mode) updateData.mode = mode; if (testSettings) updateData.testSettings = testSettings;
         if (examSettings) updateData.examSettings = examSettings;
         if (faculties) { updateData.faculties = faculties; updateData.faculty = faculties[0]; }
         if (theme) updateData.theme = theme;
         if (allowCalculator !== undefined) updateData.allowCalculator = allowCalculator;
         const course = await Course.findOneAndUpdate({ code: req.params.code.toUpperCase() }, updateData, { new: true });
-        if (!course) return res.status(404).json({ error: 'Course not found' });
-        res.json({ success: true, course, message: `✅ ${course.code} updated` });
-    } catch (error) { res.status(500).json({ error: 'Failed to update settings' }); }
+        if (!course) return res.status(404).json({ error: 'Not found' });
+        res.json({ success: true, course });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 router.delete('/courses/:code', async (req, res) => {
-    try {
-        await Course.findOneAndDelete({ code: req.params.code.toUpperCase() });
-        await Question.deleteMany({ courseCode: req.params.code.toUpperCase() });
-        res.json({ success: true, message: 'Course and all questions deleted' });
-    } catch (error) { res.status(500).json({ error: 'Failed to delete course' }); }
+    try { await Course.findOneAndDelete({ code: req.params.code.toUpperCase() }); await Question.deleteMany({ courseCode: req.params.code.toUpperCase() }); res.json({ success: true, message: 'Deleted' }); }
+    catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 // ==================== SEED COURSES ====================
@@ -534,54 +475,41 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'second', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
         ];
         let count = 0;
-        for (const c of allCourses) {
-            await Course.findOneAndUpdate({ code: c.code }, { ...c, faculty: c.faculties[0], mode: 'both', isActive: true }, { upsert: true, new: true });
-            count++;
-        }
+        for (const c of allCourses) { await Course.findOneAndUpdate({ code: c.code }, { ...c, faculty: c.faculties[0], mode: 'both', isActive: true }, { upsert: true, new: true }); count++; }
         res.json({ success: true, message: `${count} courses seeded`, totalCourses: count });
-    } catch (error) { res.status(500).json({ error: 'Failed to seed courses: ' + error.message }); }
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== SCORE SUBMISSION ====================
-
+// ==================== SCORES ====================
 router.post('/submit-score', async (req, res) => {
     try {
         const { courseCode, mode, answers, questions, timeSpent, score, total, percentage } = req.body;
-        const scoreRecord = await Score.create({
-            user: req.user._id, courseCode, mode, answers, questions, timeSpent, score, total, percentage
-        });
+        const scoreRecord = await Score.create({ user: req.user._id, courseCode, mode, answers, questions, timeSpent, score, total, percentage });
         const emoji = percentage >= 70 ? '🎉' : percentage >= 50 ? '👍' : '📚';
         const grade = percentage >= 70 ? 'A' : percentage >= 60 ? 'B' : percentage >= 50 ? 'C' : percentage >= 45 ? 'D' : 'F';
-        await Notification.create({
-            user: req.user._id,
-            title: `${emoji} ${mode === 'test' ? 'Test' : 'Exam'} Result`,
-            message: `${courseCode}: ${score}/${total} (${percentage}%) - Grade: ${grade}`,
-            type: percentage >= 50 ? 'success' : 'warning'
-        });
+        await Notification.create({ user: req.user._id, title: `${emoji} ${mode === 'test' ? 'Test' : 'Exam'} Result`, message: `${courseCode}: ${score}/${total} (${percentage}%) - Grade: ${grade}`, type: percentage >= 50 ? 'success' : 'warning' });
         await User.findByIdAndUpdate(req.user._id, { $inc: { examsTaken: 1, totalStudyTime: Math.floor(timeSpent / 1000) } });
-        res.status(201).json({ success: true, scoreId: scoreRecord._id, message: 'Score submitted' });
-    } catch (error) { res.status(500).json({ error: 'Failed to submit score' }); }
+        res.status(201).json({ success: true, scoreId: scoreRecord._id });
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.get('/score/:scoreId', async (req, res) => {
     try {
         const score = await Score.findById(req.params.scoreId);
-        if (!score) return res.status(404).json({ error: 'Score not found' });
-        if (score.user.toString() !== req.user._id.toString() && !req.user.isAdmin)
-            return res.status(403).json({ error: 'Not authorized' });
+        if (!score) return res.status(404).json({ error: 'Not found' });
+        if (score.user.toString() !== req.user._id.toString() && !req.user.isAdmin) return res.status(403).json({ error: 'Not authorized' });
         res.json({ success: true, score });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.get('/my-scores', async (req, res) => {
     try {
-        const scores = await Score.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50)
-            .select('courseCode mode score total percentage timeSpent createdAt');
+        const scores = await Score.find({ user: req.user._id }).sort({ createdAt: -1 }).limit(50).select('courseCode mode score total percentage timeSpent createdAt');
         res.json({ success: true, scores });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== DASHBOARD ====================
+// ==================== DASHBOARD & STATS ====================
 router.get('/dashboard', async (req, res) => {
     try {
         const totalCourses = await Course.countDocuments();
@@ -599,48 +527,21 @@ router.get('/dashboard', async (req, res) => {
         }
         coursesNotReady.sort((a, b) => a.faculty.localeCompare(b.faculty));
         res.json({ success: true, totalCourses, coursesReady, coursesNotReady: coursesNotReady.slice(0, 20), totalNotReady: coursesNotReady.length, totalTestQuestions, totalExamQuestions, totalUsers: await User.countDocuments(), readinessPercentage: totalCourses > 0 ? Math.round((coursesReady / totalCourses) * 100) : 0 });
-    } catch (error) { res.status(500).json({ error: 'Failed to load dashboard' }); }
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// ==================== STATS ====================
 router.get('/stats', async (req, res) => {
-    try {
-        res.json({ success: true, totalUsers: await User.countDocuments(), totalQuestions: await Question.countDocuments(), totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }), totalCourses: await Course.countDocuments(), totalNotifications: await Notification.countDocuments() });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+    try { res.json({ success: true, totalUsers: await User.countDocuments(), totalQuestions: await Question.countDocuments(), totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }), totalCourses: await Course.countDocuments(), totalNotifications: await Notification.countDocuments() }); }
+    catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
 // ==================== USERS ====================
-router.get('/users', async (req, res) => {
-    try { res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-router.delete('/users/:id', async (req, res) => {
-    try { await Notification.deleteMany({ user: req.params.id }); await User.findByIdAndDelete(req.params.id); res.json({ success: true, message: 'Deleted' }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-router.put('/users/:id/toggle-admin', async (req, res) => {
-    try {
-        const user = await User.findById(req.params.id);
-        if (!user) return res.status(404).json({ error: 'Not found' });
-        user.isAdmin = !user.isAdmin; await user.save();
-        res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'admin' : 'user'}` });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
+router.get('/users', async (req, res) => { try { res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
+router.delete('/users/:id', async (req, res) => { try { await Notification.deleteMany({ user: req.params.id }); await User.findByIdAndDelete(req.params.id); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
+router.put('/users/:id/toggle-admin', async (req, res) => { try { const user = await User.findById(req.params.id); if (!user) return res.status(404).json({ error: 'Not found' }); user.isAdmin = !user.isAdmin; await user.save(); res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'admin' : 'user'}` }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
 
 // ==================== NOTIFICATIONS ====================
-router.post('/notifications/test', async (req, res) => {
-    try {
-        const { title, message, type } = req.body;
-        const n = await Notification.create({ user: req.user._id, title: title || 'Test', message: message || 'Test', type: type || 'info' });
-        res.status(201).json({ success: true, notification: n });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-router.post('/notifications/global', async (req, res) => {
-    try {
-        const { title, message, type } = req.body;
-        const users = await User.find({}, '_id');
-        const notifications = users.map(u => ({ user: u._id, title: title || '📢 Announcement', message: message || 'Update!', type: type || 'update', isGlobal: true }));
-        if (notifications.length > 0) await Notification.insertMany(notifications);
-        res.status(201).json({ success: true, message: `Sent to ${notifications.length} users`, recipientCount: notifications.length });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
+router.post('/notifications/test', async (req, res) => { try { const n = await Notification.create({ user: req.user._id, title: req.body.title || 'Test', message: req.body.message || 'Test', type: req.body.type || 'info' }); res.status(201).json({ success: true, notification: n }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
+router.post('/notifications/global', async (req, res) => { try { const users = await User.find({}, '_id'); const notifications = users.map(u => ({ user: u._id, title: req.body.title || '📢 Announcement', message: req.body.message || 'Update!', type: req.body.type || 'update', isGlobal: true })); if (notifications.length) await Notification.insertMany(notifications); res.status(201).json({ success: true, message: `Sent to ${notifications.length} users`, recipientCount: notifications.length }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
 
 module.exports = router;
