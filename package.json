@@ -1,5 +1,5 @@
 {
-  "name": "oau-exam-plug-backend",
+  "name": "oau-exam-cbt-practice-backend",
   "version": "2.0.0",
   "main": "server.js",
   "scripts": {
