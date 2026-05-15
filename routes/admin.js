@@ -8,6 +8,25 @@ const { protect } = require('../middleware/auth');
 
 // ==================== PUBLIC ROUTES (No Auth Needed) ====================
 
+// Public stats endpoint (no auth required) — NEW
+router.get('/public-stats', async (req, res) => {
+    try {
+        const totalUsers = await User.countDocuments();
+        const totalQuestions = await Question.countDocuments();
+        const totalCourses = await Course.countDocuments({ isActive: true });
+        const totalNotifications = await Notification.countDocuments();
+        res.json({ 
+            success: true, 
+            totalUsers, 
+            totalQuestions,
+            totalCourses, 
+            totalNotifications 
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 router.get('/faculties', async (req, res) => {
     try {
         const courses = await Course.find({ isActive: true });
@@ -89,7 +108,7 @@ router.get('/course-settings/:courseCode', async (req, res) => {
     try {
         const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
         if (!course) return res.status(404).json({ error: 'Not found' });
-        res.json({ success: true, course: { code: course.code, name: course.name, faculty: course.faculty, faculties: course.faculties || [], mode: course.mode, theme: course.theme || {}, allowCalculator: course.allowCalculator || false, testSettings: course.testSettings, examSettings: course.examSettings } });
+        res.json({ success: true, course: { code: course.code, name: course.name, faculty: course.faculty, faculties: course.faculties || [], semester: course.semester, level: course.level, mode: course.mode, theme: course.theme || {}, allowCalculator: course.allowCalculator || false, testSettings: course.testSettings, examSettings: course.examSettings } });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
@@ -129,7 +148,26 @@ router.post('/questions/delete-bulk', async (req, res) => { try { const { questi
 router.get('/courses', async (req, res) => { try { const courses = await Course.find().sort({ faculty: 1, code: 1 }); const enriched = await Promise.all(courses.map(async (c) => { const tc = await Question.countDocuments({ courseCode: c.code, isActive: true }); return { ...c.toObject(), questionCounts: { test: tc, exam: tc } }; })); res.json({ success: true, courses: enriched }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
 router.post('/courses', async (req, res) => { try { const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator } = req.body; const fl = Array.isArray(faculties) ? faculties : [faculties]; const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: fl[0] || 'General Studies', faculties: fl, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg,#1e3a8a,#3b82f6)', icon: 'fa-file-alt', textColor: '#fff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true }); res.status(201).json({ success: true, course }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
 router.post('/courses/with-questions', async (req, res) => { try { const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator, questions } = req.body; const fl = Array.isArray(faculties) ? faculties : [faculties]; const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: fl[0] || 'General Studies', faculties: fl, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg,#1e3a8a,#3b82f6)', icon: 'fa-file-alt', textColor: '#fff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true }); let qa = 0, qf = 0; const errs = []; if (questions && Array.isArray(questions)) { for (const q of questions) { try { await Question.create({ courseCode: code.trim().toUpperCase(), mode: q.mode || 'both', text: q.text.trim(), options: q.options.map(o => typeof o === 'string' ? o.trim() : o), correctOption: q.correctOption, hint: q.hint || '', explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true }); qa++; } catch (e) { qf++; if (errs.length < 5) errs.push(e.message); } } } res.status(201).json({ success: true, course, questionsAdded: qa, questionsFailed: qf, errors: errs.slice(0, 5), message: `✅ ${course.code} • ${qa} Qs added` }); } catch (error) { res.status(500).json({ error: error.message }); } });
-router.put('/courses/:code/settings', async (req, res) => { try { const { mode, testSettings, examSettings, faculties, theme, allowCalculator } = req.body; const ud = {}; if (mode) ud.mode = mode; if (testSettings) ud.testSettings = testSettings; if (examSettings) ud.examSettings = examSettings; if (faculties) { ud.faculties = faculties; ud.faculty = faculties[0]; } if (theme) ud.theme = theme; if (allowCalculator !== undefined) ud.allowCalculator = allowCalculator; const course = await Course.findOneAndUpdate({ code: req.params.code.toUpperCase() }, ud, { new: true }); if (!course) return res.status(404).json({ error: 'Not found' }); res.json({ success: true, course }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
+
+// UPDATED: Course settings now supports semester and level
+router.put('/courses/:code/settings', async (req, res) => { 
+    try { 
+        const { mode, testSettings, examSettings, faculties, theme, allowCalculator, semester, level } = req.body; 
+        const ud = {}; 
+        if (mode) ud.mode = mode; 
+        if (testSettings) ud.testSettings = testSettings; 
+        if (examSettings) ud.examSettings = examSettings; 
+        if (faculties) { ud.faculties = faculties; ud.faculty = faculties[0]; } 
+        if (theme) ud.theme = theme; 
+        if (allowCalculator !== undefined) ud.allowCalculator = allowCalculator; 
+        if (semester) ud.semester = semester; 
+        if (level) ud.level = level; 
+        const course = await Course.findOneAndUpdate({ code: req.params.code.toUpperCase() }, ud, { new: true }); 
+        if (!course) return res.status(404).json({ error: 'Not found' }); 
+        res.json({ success: true, course }); 
+    } catch (error) { res.status(500).json({ error: 'Failed' }); } 
+});
+
 router.delete('/courses/:code', async (req, res) => { try { await Course.findOneAndDelete({ code: req.params.code.toUpperCase() }); await Question.deleteMany({ courseCode: req.params.code.toUpperCase() }); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
 router.post('/seed-courses', async (req, res) => { try { const all = [{ code: 'GST 111', name: 'Use of English I', faculties: ['General Studies'], semester: 'first', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#0f172a,#6366f1)', icon: 'fa-language', textColor: '#fff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }, { code: 'GST 112', name: 'Use of English II', faculties: ['General Studies'], semester: 'second', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#1e293b,#818cf8)', icon: 'fa-pen-fancy', textColor: '#fff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }]; let c = 0; for (const x of all) { await Course.findOneAndUpdate({ code: x.code }, { ...x, faculty: x.faculties[0], mode: 'both', isActive: true }, { upsert: true, new: true }); c++; } res.json({ success: true, message: `${c} courses seeded` }); } catch (error) { res.status(500).json({ error: error.message }); } });
 
@@ -137,25 +175,20 @@ router.post('/seed-courses', async (req, res) => { try { const all = [{ code: 'G
 router.post('/submit-score', async (req, res) => {
     try {
         const { courseCode, mode, answers, questions, timeSpent, score, total, percentage } = req.body;
-
         const user = await User.findByIdAndUpdate(req.user._id, {
             $inc: { examsTaken: 1, totalStudyTime: Math.floor((timeSpent || 0) / 1000) },
             $push: { scores: { course: courseCode, score: score, totalQuestions: total, percentage: percentage, mode: mode, answers: answers || [], questions: questions || [], date: new Date() } }
         }, { new: true });
-
         const emoji = percentage >= 70 ? '🎉' : percentage >= 50 ? '👍' : '📚';
         const grade = percentage >= 70 ? 'A' : percentage >= 60 ? 'B' : percentage >= 50 ? 'C' : percentage >= 45 ? 'D' : 'F';
         await Notification.create({ user: req.user._id, title: `${emoji} ${mode === 'test' ? 'Test' : 'Exam'} Result`, message: `${courseCode}: ${score}/${total} (${percentage}%) - Grade: ${grade}`, type: percentage >= 50 ? 'success' : 'warning' });
-
         if (user && user.scores && user.scores.length > 0) {
             let totalPct = 0; user.scores.forEach(s => { totalPct += (s.percentage !== undefined ? s.percentage : (s.score || 0)); });
             user.averageScore = Math.round(totalPct / user.scores.length);
             await user.save();
         }
-
         const lastScore = user.scores[user.scores.length - 1];
         const scoreId = lastScore ? lastScore._id.toString() : null;
-
         res.status(201).json({ success: true, scoreId: scoreId, userId: req.user._id, averageScore: user.averageScore, totalExams: user.examsTaken });
     } catch (error) { console.error('Submit score error:', error); res.status(500).json({ error: error.message }); }
 });
@@ -164,28 +197,11 @@ router.post('/submit-score', async (req, res) => {
 router.get('/score/:scoreId', async (req, res) => {
     try {
         let user = await User.findOne({ 'scores._id': req.params.scoreId }).select('scores fullName faculty department level');
-        if (!user) {
-            user = await User.findById(req.params.scoreId).select('scores fullName faculty department level');
-            if (!user) return res.status(404).json({ error: 'Score not found' });
-        }
-
+        if (!user) { user = await User.findById(req.params.scoreId).select('scores fullName faculty department level'); if (!user) return res.status(404).json({ error: 'Score not found' }); }
         let scoreData;
-        if (user.scores && user.scores.length > 0) {
-            scoreData = user.scores.find(s => s._id.toString() === req.params.scoreId);
-            if (!scoreData) scoreData = user.scores[user.scores.length - 1];
-        }
+        if (user.scores && user.scores.length > 0) { scoreData = user.scores.find(s => s._id.toString() === req.params.scoreId); if (!scoreData) scoreData = user.scores[user.scores.length - 1]; }
         if (!scoreData) return res.status(404).json({ error: 'Score not found' });
-
-        res.json({
-            success: true, score: {
-                _id: scoreData._id, courseCode: scoreData.course, mode: scoreData.mode,
-                score: scoreData.score, total: scoreData.totalQuestions,
-                percentage: scoreData.percentage || (scoreData.totalQuestions > 0 ? Math.round((scoreData.score / scoreData.totalQuestions) * 100) : 0),
-                timeSpent: 0, answers: scoreData.answers || [], questions: scoreData.questions || [],
-                user: { fullName: user.fullName, faculty: user.faculty, department: user.department, level: user.level },
-                createdAt: scoreData.date
-            }
-        });
+        res.json({ success: true, score: { _id: scoreData._id, courseCode: scoreData.course, mode: scoreData.mode, score: scoreData.score, total: scoreData.totalQuestions, percentage: scoreData.percentage || (scoreData.totalQuestions > 0 ? Math.round((scoreData.score / scoreData.totalQuestions) * 100) : 0), timeSpent: 0, answers: scoreData.answers || [], questions: scoreData.questions || [], user: { fullName: user.fullName, faculty: user.faculty, department: user.department, level: user.level }, createdAt: scoreData.date } });
     } catch (error) { console.error('Get score error:', error); res.status(500).json({ error: error.message }); }
 });
 
