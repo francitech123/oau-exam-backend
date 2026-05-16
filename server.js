@@ -11,10 +11,11 @@ const examRoutes = require('./routes/exams');
 const testRoutes = require('./routes/tests');
 const userRoutes = require('./routes/users');
 const aiRoutes = require('./routes/ai');
+const adminPagesRoutes = require('./routes/adminPages');
+app.use('/api/admin-pages', adminPagesRoutes);
 const notificationRoutes = require('./routes/notifications');
 const leaderboardRoutes = require('./routes/leaderboard');
 const commentRoutes = require('./routes/comments');
-const adminRoutes = require('./routes/admin');
 const scoresRoutes = require('./routes/scores');
 
 const app = express();
