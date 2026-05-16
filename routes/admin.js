@@ -1,279 +1,601 @@
-const express = require('express');
-const router = express.Router();
-const Question = require('../models/Question');
-const Course = require('../models/Course');
-const User = require('../models/User');
-const Notification = require('../models/Notification');
-const { protect } = require('../middleware/auth');
-
-// ==================== ADMIN VERIFICATION (NEW - Uses Environment Variable) ====================
-router.post('/verify', async (req, res) => {
-    const { password } = req.body;
-    // Get admin password from environment variable (set in Render)
-    const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || 'francistechoauexamplgadmin123@#$%';
-    
-    if (password === ADMIN_PASSWORD) {
-        res.json({ success: true });
-    } else {
-        res.status(401).json({ success: false, error: 'Invalid password' });
-    }
-});
-
-// ==================== PUBLIC ROUTES (No Auth Needed) ====================
-
-// Public stats endpoint (no auth required)
-router.get('/public-stats', async (req, res) => {
-    try {
-        const totalUsers = await User.countDocuments();
-        const totalQuestions = await Question.countDocuments();
-        const totalCourses = await Course.countDocuments({ isActive: true });
-        const totalNotifications = await Notification.countDocuments();
-        res.json({ 
-            success: true, 
-            totalUsers, 
-            totalQuestions,
-            totalCourses, 
-            totalNotifications 
-        });
-    } catch (error) {
-        res.status(500).json({ error: error.message });
-    }
-});
-
-router.get('/faculties', async (req, res) => {
-    try {
-        const courses = await Course.find({ isActive: true });
-        const facultyMap = {};
-        courses.forEach(course => {
-            const faculties = course.faculties || [course.faculty];
-            faculties.forEach(fac => {
-                if (!fac) return;
-                if (!facultyMap[fac]) facultyMap[fac] = { name: fac, totalCourses: 0, courses: [] };
-                facultyMap[fac].totalCourses++;
-                facultyMap[fac].courses.push(course.code);
-            });
-        });
-        const faculties = Object.values(facultyMap).sort((a, b) => a.name.localeCompare(b.name));
-        res.json({ success: true, faculties });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/faculty-courses/:faculty/:level', async (req, res) => {
-    try {
-        const { faculty, level } = req.params;
-        const courses = await Course.find({ faculties: faculty, level, isActive: true }).sort({ code: 1 });
-        const firstSemester = courses.filter(c => c.semester === 'first');
-        const secondSemester = courses.filter(c => c.semester === 'second');
-        res.json({
-            success: true, faculty, level,
-            firstSemester: firstSemester.map(c => ({
-                code: c.code, name: c.name, testSettings: c.testSettings,
-                examSettings: c.examSettings, mode: c.mode, theme: c.theme || {},
-                allowCalculator: c.allowCalculator || false
-            })),
-            secondSemester: secondSemester.map(c => ({
-                code: c.code, name: c.name, testSettings: c.testSettings,
-                examSettings: c.examSettings, mode: c.mode, theme: c.theme || {},
-                allowCalculator: c.allowCalculator || false
-            }))
-        });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/course-detail/:courseCode', async (req, res) => {
-    try {
-        const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
-        if (!course) return res.status(404).json({ error: 'Course not found' });
-        const totalQ = await Question.countDocuments({ courseCode: course.code, isActive: true });
-        res.json({
-            success: true, course: {
-                code: course.code, name: course.name, faculty: course.faculty,
-                faculties: course.faculties || [], semester: course.semester, level: course.level,
-                mode: course.mode, theme: course.theme || {}, allowCalculator: course.allowCalculator || false,
-                testSettings: course.testSettings, examSettings: course.examSettings,
-                questionCounts: { test: totalQ, exam: totalQ },
-                testReady: totalQ >= course.testSettings.numberOfQuestions,
-                examReady: totalQ >= course.examSettings.numberOfQuestions
-            }
-        });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/available-levels', async (req, res) => {
-    try { res.json({ success: true, levels: (await Course.distinct('level', { isActive: true })).sort() }); }
-    catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/random-questions/:courseCode/:mode', async (req, res) => {
-    try {
-        const { courseCode, mode } = req.params;
-        const course = await Course.findOne({ code: courseCode.toUpperCase() });
-        if (!course) return res.status(404).json({ error: 'Course not found' });
-        const limit = mode === 'test' ? course.testSettings.numberOfQuestions : course.examSettings.numberOfQuestions;
-        const allQ = await Question.find({ courseCode: courseCode.toUpperCase(), isActive: true }).select('-createdBy -__v');
-        if (allQ.length < limit) return res.status(400).json({ error: `Not enough. Available: ${allQ.length}, Required: ${limit}`, available: allQ.length, required: limit });
-        const shuffled = [...allQ]; for (let i = shuffled.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]; }
-        res.json({ success: true, questions: shuffled.slice(0, limit), courseSettings: { mode, required: limit, timeLimit: mode === 'test' ? course.testSettings.timeLimit : course.examSettings.timeLimit, totalAvailable: allQ.length, allowCalculator: course.allowCalculator || false } });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/course-settings/:courseCode', async (req, res) => {
-    try {
-        const course = await Course.findOne({ code: req.params.courseCode.toUpperCase() });
-        if (!course) return res.status(404).json({ error: 'Not found' });
-        res.json({ success: true, course: { code: course.code, name: course.name, faculty: course.faculty, faculties: course.faculties || [], semester: course.semester, level: course.level, mode: course.mode, theme: course.theme || {}, allowCalculator: course.allowCalculator || false, testSettings: course.testSettings, examSettings: course.examSettings } });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/questions/check/:courseCode', async (req, res) => {
-    try { const code = req.params.courseCode.toUpperCase(); const total = await Question.countDocuments({ courseCode: code, isActive: true }); const course = await Course.findOne({ code }); res.json({ courseCode: code, courseName: course?.name || 'Unknown', testQuestions: total, examQuestions: total, testRequired: course?.testSettings?.numberOfQuestions || 0, examRequired: course?.examSettings?.numberOfQuestions || 0, testTimer: course?.testSettings?.timeLimit || 15, examTimer: course?.examSettings?.timeLimit || 30, testReady: course ? total >= course.testSettings.numberOfQuestions : false, examReady: course ? total >= course.examSettings.numberOfQuestions : false }); }
-    catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-// ==================== PROTECTED ROUTES ====================
-router.use(protect);
-
-function calculateSimilarity(str1, str2) {
-    const sw = ['the','is','a','an','of','in','to','and','or','for','on','at','by','what','which','are','does','not','this','that','with','from'];
-    const w1 = str1.split(/\s+/).filter(w => !sw.includes(w) && w.length > 1);
-    const w2 = str2.split(/\s+/).filter(w => !sw.includes(w) && w.length > 1);
-    if (!w1.length || !w2.length) return 0;
-    const s1 = new Set(w1), s2 = new Set(w2); let m = 0; for (const w of s1) { if (s2.has(w)) m++; }
-    const u = new Set([...s1, ...s2]).size; const ws = (m / u) * 100;
-    const mx = Math.max(str1.length, str2.length);
-    function ed(a, b) { const mx2 = []; for (let i = 0; i <= b.length; i++) mx2[i] = [i]; for (let j = 0; j <= a.length; j++) mx2[0][j] = j; for (let i = 1; i <= b.length; i++) { for (let j = 1; j <= a.length; j++) { if (b.charAt(i - 1) === a.charAt(j - 1)) mx2[i][j] = mx2[i - 1][j - 1]; else mx2[i][j] = Math.min(mx2[i - 1][j - 1] + 1, mx2[i][j - 1] + 1, mx2[i - 1][j] + 1); } } return mx2[b.length][a.length]; }
-    const ls = mx > 0 ? (1 - ed(str1, str2) / mx) * 100 : 100;
-    return (ws * 0.6) + (ls * 0.4);
-}
-
-router.post('/questions/check-duplicate', async (req, res) => { try { const { courseCode, text } = req.body; if (!courseCode || !text) return res.status(400).json({ error: 'Missing fields' }); const existing = await Question.find({ courseCode: courseCode.toUpperCase(), isActive: true }).select('text'); const nt = text.toLowerCase().trim(); const dups = []; for (const q of existing) { const s = calculateSimilarity(nt, q.text.toLowerCase().trim()); if (s >= 70) dups.push({ questionId: q._id, text: q.text.substring(0, 100) + '...', similarity: Math.round(s) }); } res.json({ success: true, isDuplicate: dups.length > 0, duplicates: dups, message: dups.length ? `⚠️ ${dups.length} similar` : '✅ No duplicates' }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.post('/questions/validate-bulk', async (req, res) => { try { const { questions, courseCode } = req.body; if (!questions) return res.json({ valid: false, error: 'No questions', issues: [] }); let parsed; try { parsed = typeof questions === 'string' ? JSON.parse(questions) : questions; } catch (e) { return res.json({ valid: false, error: 'Invalid JSON: ' + e.message, issues: [{ type: 'parse_error', message: e.message }] }); } if (!Array.isArray(parsed)) return res.json({ valid: false, error: 'Must be array', issues: [] }); const issues = [], dups = []; let vc = 0; const existing = courseCode ? await Question.find({ courseCode: courseCode.toUpperCase(), isActive: true }).select('text') : []; for (let i = 0; i < parsed.length; i++) { const q = parsed[i], n = i + 1; if (!q.text || typeof q.text !== 'string' || q.text.trim().length < 5) { issues.push({ index: i, questionNum: n, type: 'missing_text', message: `Q${n}: Missing text` }); continue; } if (!q.options || !Array.isArray(q.options) || q.options.length < 2) { issues.push({ index: i, questionNum: n, type: 'missing_options', message: `Q${n}: Need 2+ options` }); continue; } if (q.correctOption === undefined || typeof q.correctOption !== 'number' || q.correctOption < 0 || q.correctOption >= q.options.length) { issues.push({ index: i, questionNum: n, type: 'invalid_answer', message: `Q${n}: correctOption 0-${q.options.length - 1}` }); continue; } if (existing.length) { const nt = q.text.toLowerCase().trim(); for (const ex of existing) { const s = calculateSimilarity(nt, ex.text.toLowerCase().trim()); if (s >= 70) { dups.push({ index: i, questionNum: n, text: q.text.substring(0, 80), existingText: ex.text.substring(0, 80), similarity: Math.round(s) }); break; } } } vc++; } res.json({ valid: issues.length === 0 && dups.length === 0, totalQuestions: parsed.length, validCount: vc, issueCount: issues.length, duplicateCount: dups.length, issues: issues.slice(0, 20), duplicates: dups.slice(0, 20), message: issues.length === 0 && dups.length === 0 ? `✅ ${vc} valid` : `⚠️ ${issues.length} issues, ${dups.length} dups` }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.get('/question-bank/:courseCode', async (req, res) => { try { const { courseCode } = req.params; const { page = 1, limit = 50 } = req.query; const filter = { courseCode: courseCode.toUpperCase(), isActive: true }; const total = await Question.countDocuments(filter); const questions = await Question.find(filter).select('-__v').sort({ createdAt: -1 }).skip((page - 1) * limit).limit(parseInt(limit)); const totalCount = await Question.countDocuments({ courseCode: courseCode.toUpperCase(), isActive: true }); const course = await Course.findOne({ code: courseCode.toUpperCase() }); res.json({ success: true, courseCode, questions, pagination: { page: parseInt(page), limit: parseInt(limit), total, pages: Math.ceil(total / limit) }, summary: { test: { available: totalCount, required: course?.testSettings?.numberOfQuestions || 20 }, exam: { available: totalCount, required: course?.examSettings?.numberOfQuestions || 40 } } }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.post('/questions', async (req, res) => { try { const { courseCode, mode, text, options, correctOption, hint, explanation } = req.body; if (!courseCode || !text || !options || correctOption === undefined) return res.status(400).json({ error: 'Missing fields' }); const q = await Question.create({ courseCode: courseCode.trim().toUpperCase(), mode: mode || 'both', text: text.trim(), options: options.map(o => o.trim()), correctOption, hint: hint || '', explanation: explanation || '', createdBy: req.user._id, isApproved: true, isActive: true }); res.status(201).json({ success: true, question: q }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.post('/questions/bulk', async (req, res) => { try { const { questions } = req.body; if (!Array.isArray(questions)) return res.status(400).json({ error: 'Array required' }); let a = 0, f = 0; const errs = []; for (const q of questions) { try { const course = await Course.findOne({ code: q.courseCode.toUpperCase() }); if (!course) { errs.push(`Course ${q.courseCode} not found`); f++; continue; } await Question.create({ courseCode: q.courseCode.toUpperCase(), mode: q.mode || 'both', text: q.text, options: q.options, correctOption: q.correctOption, hint: q.hint || '', explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true }); a++; } catch (e) { errs.push(e.message); f++; } } res.status(201).json({ success: true, added: a, failed: f, total: questions.length, errors: errs.slice(0, 5) }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.put('/questions/:id', async (req, res) => { try { const { text, options, correctOption, hint, explanation, mode } = req.body; const ud = {}; if (text) ud.text = text; if (options) ud.options = options; if (correctOption !== undefined) ud.correctOption = correctOption; if (hint !== undefined) ud.hint = hint; if (explanation !== undefined) ud.explanation = explanation; if (mode) ud.mode = mode; const q = await Question.findByIdAndUpdate(req.params.id, ud, { new: true }); if (!q) return res.status(404).json({ error: 'Not found' }); res.json({ success: true, question: q }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.delete('/questions/:id', async (req, res) => { try { await Question.findByIdAndDelete(req.params.id); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.post('/questions/delete-bulk', async (req, res) => { try { const { questionIds } = req.body; if (!Array.isArray(questionIds) || !questionIds.length) return res.status(400).json({ error: 'Array required' }); const r = await Question.deleteMany({ _id: { $in: questionIds } }); res.json({ success: true, deleted: r.deletedCount }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.get('/courses', async (req, res) => { try { const courses = await Course.find().sort({ faculty: 1, code: 1 }); const enriched = await Promise.all(courses.map(async (c) => { const tc = await Question.countDocuments({ courseCode: c.code, isActive: true }); return { ...c.toObject(), questionCounts: { test: tc, exam: tc } }; })); res.json({ success: true, courses: enriched }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.post('/courses', async (req, res) => { try { const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator } = req.body; const fl = Array.isArray(faculties) ? faculties : [faculties]; const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: fl[0] || 'General Studies', faculties: fl, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg,#1e3a8a,#3b82f6)', icon: 'fa-file-alt', textColor: '#fff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true }); res.status(201).json({ success: true, course }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.post('/courses/with-questions', async (req, res) => { try { const { code, name, faculties, semester, level, mode, testNumberOfQuestions, testTimeLimit, examNumberOfQuestions, examTimeLimit, theme, allowCalculator, questions } = req.body; const fl = Array.isArray(faculties) ? faculties : [faculties]; const course = await Course.findOneAndUpdate({ code: code.trim().toUpperCase() }, { code: code.trim().toUpperCase(), name, faculty: fl[0] || 'General Studies', faculties: fl, semester: semester || 'first', level: level || '100', mode: mode || 'both', allowCalculator: allowCalculator || false, theme: theme || { gradient: 'linear-gradient(135deg,#1e3a8a,#3b82f6)', icon: 'fa-file-alt', textColor: '#fff' }, testSettings: { numberOfQuestions: parseInt(testNumberOfQuestions) || 20, timeLimit: parseInt(testTimeLimit) || 15 }, examSettings: { numberOfQuestions: parseInt(examNumberOfQuestions) || 40, timeLimit: parseInt(examTimeLimit) || 30 }, isActive: true }, { upsert: true, new: true }); let qa = 0, qf = 0; const errs = []; if (questions && Array.isArray(questions)) { for (const q of questions) { try { await Question.create({ courseCode: code.trim().toUpperCase(), mode: q.mode || 'both', text: q.text.trim(), options: q.options.map(o => typeof o === 'string' ? o.trim() : o), correctOption: q.correctOption, hint: q.hint || '', explanation: q.explanation || '', createdBy: req.user._id, isApproved: true, isActive: true }); qa++; } catch (e) { qf++; if (errs.length < 5) errs.push(e.message); } } } res.status(201).json({ success: true, course, questionsAdded: qa, questionsFailed: qf, errors: errs.slice(0, 5), message: `✅ ${course.code} • ${qa} Qs added` }); } catch (error) { res.status(500).json({ error: error.message }); } });
-
-router.put('/courses/:code/settings', async (req, res) => { try { const { mode, testSettings, examSettings, faculties, theme, allowCalculator, semester, level } = req.body; const ud = {}; if (mode) ud.mode = mode; if (testSettings) ud.testSettings = testSettings; if (examSettings) ud.examSettings = examSettings; if (faculties) { ud.faculties = faculties; ud.faculty = faculties[0]; } if (theme) ud.theme = theme; if (allowCalculator !== undefined) ud.allowCalculator = allowCalculator; if (semester) ud.semester = semester; if (level) ud.level = level; const course = await Course.findOneAndUpdate({ code: req.params.code.toUpperCase() }, ud, { new: true }); if (!course) return res.status(404).json({ error: 'Not found' }); res.json({ success: true, course }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-router.delete('/courses/:code', async (req, res) => { try { await Course.findOneAndDelete({ code: req.params.code.toUpperCase() }); await Question.deleteMany({ courseCode: req.params.code.toUpperCase() }); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); } });
-
-// ==================== SEED ALL COURSES (COMPLETE) ====================
-router.post('/seed-courses', async (req, res) => {
-    try {
-        const allCourses = [
-            { code: 'AGR 101', name: 'Intro to Agriculture', faculties: ['Agriculture'], semester: 'first', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#15803d,#22c55e)', icon: 'fa-seedling', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'AGR 102', name: 'Crop Production', faculties: ['Agriculture'], semester: 'second', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#166534,#16a34a)', icon: 'fa-wheat-awn', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'CHM 101', name: 'General Chemistry I', faculties: ['Science','Pharmacy','Technology'], semester: 'first', level: '100', allowCalculator: true, theme: { gradient: 'linear-gradient(135deg,#701a75,#c026d3)', icon: 'fa-flask-vial', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'CHM 102', name: 'General Chemistry II', faculties: ['Science','Pharmacy','Technology'], semester: 'second', level: '100', allowCalculator: true, theme: { gradient: 'linear-gradient(135deg,#86198f,#d946ef)', icon: 'fa-flask', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'BIO 101', name: 'General Biology I', faculties: ['Science','Pharmacy'], semester: 'first', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#14532d,#22c55e)', icon: 'fa-dna', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'PHY 101', name: 'General Physics I', faculties: ['Science','Technology'], semester: 'first', level: '100', allowCalculator: true, theme: { gradient: 'linear-gradient(135deg,#0c4a6e,#0ea5e9)', icon: 'fa-atom', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'MTH 101', name: 'Elementary Math I', faculties: ['Science','Computing'], semester: 'first', level: '100', allowCalculator: true, theme: { gradient: 'linear-gradient(135deg,#1e3a8a,#3b82f6)', icon: 'fa-calculator', textColor: '#fff' }, testSettings: { numberOfQuestions: 15, timeLimit: 10 }, examSettings: { numberOfQuestions: 30, timeLimit: 25 } },
-            { code: 'GST 111', name: 'Use of English I', faculties: ['General Studies'], semester: 'first', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#0f172a,#6366f1)', icon: 'fa-language', textColor: '#fff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
-            { code: 'GST 112', name: 'Use of English II', faculties: ['General Studies'], semester: 'second', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#1e293b,#818cf8)', icon: 'fa-pen-fancy', textColor: '#fff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
-            { code: 'COS 101', name: 'Intro to Computing', faculties: ['Computing'], semester: 'first', level: '100', allowCalculator: false, theme: { gradient: 'linear-gradient(135deg,#1e293b,#3b82f6)', icon: 'fa-laptop-code', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } },
-            { code: 'ECO 101', name: 'Principles of Economics', faculties: ['Social Sciences'], semester: 'first', level: '100', allowCalculator: true, theme: { gradient: 'linear-gradient(135deg,#713f12,#ca8a04)', icon: 'fa-chart-line', textColor: '#fff' }, testSettings: { numberOfQuestions: 20, timeLimit: 15 }, examSettings: { numberOfQuestions: 40, timeLimit: 30 } }
-        ];
-        
-        let count = 0;
-        for (const course of allCourses) {
-            await Course.findOneAndUpdate(
-                { code: course.code }, 
-                { ...course, faculty: course.faculties[0], mode: 'both', isActive: true }, 
-                { upsert: true, new: true }
-            );
-            count++;
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Modernize · Admin Dashboard Clone</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;14..32,400;14..32,500;14..32,600;14..32,700;14..32,800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
         }
-        res.json({ success: true, message: `${count} courses seeded successfully!` });
-    } catch (error) { 
-        res.status(500).json({ error: error.message }); 
-    }
-});
 
-// ==================== ADMIN STATS & DASHBOARD ====================
-router.get('/stats', async (req, res) => { 
-    try { 
-        res.json({ 
-            success: true, 
-            totalUsers: await User.countDocuments(), 
-            totalQuestions: await Question.countDocuments(), 
-            totalCourses: await Course.countDocuments(), 
-            totalNotifications: await Notification.countDocuments() 
-        }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: #f5f7fb;
+            color: #1e293b;
+            overflow-x: hidden;
+        }
 
-router.get('/dashboard', async (req, res) => { 
-    try { 
-        const courses = await Course.find(); 
-        let cr = 0; 
-        for (const c of courses) { 
-            const tc = await Question.countDocuments({ courseCode: c.code, isActive: true }); 
-            if (tc >= c.testSettings.numberOfQuestions && tc >= c.examSettings.numberOfQuestions) cr++; 
-        } 
-        res.json({ 
-            success: true, 
-            totalCourses: courses.length, 
-            coursesReady: cr, 
-            totalNotReady: courses.length - cr 
-        }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        .app {
+            display: flex;
+            min-height: 100vh;
+        }
 
-router.get('/users', async (req, res) => { 
-    try { 
-        res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        /* ========== SIDEBAR - FULL NAVIGATION ========== */
+        .sidebar {
+            width: 280px;
+            background: #ffffff;
+            border-right: 1px solid #e4e9f0;
+            position: fixed;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            overflow-y: auto;
+            z-index: 100;
+        }
 
-router.delete('/users/:id', async (req, res) => { 
-    try { 
-        await Notification.deleteMany({ user: req.params.id }); 
-        await User.findByIdAndDelete(req.params.id); 
-        res.json({ success: true }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        .sidebar-header {
+            padding: 24px 24px;
+            border-bottom: 1px solid #eef2f8;
+            margin-bottom: 16px;
+        }
 
-router.post('/notifications/test', async (req, res) => { 
-    try { 
-        const n = await Notification.create({ user: req.user._id, title: req.body.title || 'Test', message: req.body.message || 'Test', type: req.body.type || 'info' }); 
-        res.status(201).json({ success: true, notification: n }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        .logo {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 1.4rem;
+            font-weight: 800;
+            color: #0f172a;
+        }
 
-router.post('/notifications/global', async (req, res) => { 
-    try { 
-        const users = await User.find({}, '_id'); 
-        const ns = users.map(u => ({ user: u._id, title: req.body.title || '📢 Announcement', message: req.body.message || 'Update!', type: req.body.type || 'update', isGlobal: true })); 
-        if (ns.length) await Notification.insertMany(ns); 
-        res.status(201).json({ success: true, message: `Sent to ${ns.length}`, recipientCount: ns.length }); 
-    } catch (error) { 
-        res.status(500).json({ error: 'Failed' }); 
-    } 
-});
+        .logo i {
+            font-size: 1.5rem;
+            color: #3b82f6;
+        }
 
-module.exports = router;
+        .nav-menu {
+            list-style: none;
+            padding: 0 16px;
+        }
+
+        .nav-item {
+            margin-bottom: 2px;
+        }
+
+        .nav-link {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 10px 16px;
+            color: #5b6e8c;
+            text-decoration: none;
+            border-radius: 10px;
+            font-weight: 500;
+            font-size: 0.9rem;
+            transition: all 0.2s;
+        }
+
+        .nav-link i {
+            width: 20px;
+            font-size: 1rem;
+        }
+
+        .nav-link:hover {
+            background: #f0f4f9;
+            color: #1e293b;
+        }
+
+        .nav-link.active {
+            background: #3b82f6;
+            color: white;
+        }
+
+        .nav-divider {
+            height: 1px;
+            background: #eef2f8;
+            margin: 16px 16px;
+        }
+
+        .nav-label {
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: #94a3b8;
+            padding: 12px 16px 6px 16px;
+        }
+
+        /* ========== MAIN CONTENT ========== */
+        .main-content {
+            flex: 1;
+            margin-left: 280px;
+            padding: 24px 32px;
+        }
+
+        /* Top Bar */
+        .top-bar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 28px;
+            background: white;
+            padding: 12px 24px;
+            border-radius: 16px;
+            border: 1px solid #eef2f8;
+        }
+
+        .page-title h1 {
+            font-size: 1.5rem;
+            font-weight: 700;
+        }
+
+        .header-actions {
+            display: flex;
+            gap: 16px;
+            align-items: center;
+        }
+
+        .search-box {
+            background: #f8fafc;
+            padding: 8px 16px;
+            border-radius: 40px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            border: 1px solid #eef2f8;
+        }
+
+        .search-box input {
+            border: none;
+            background: transparent;
+            outline: none;
+        }
+
+        .avatar {
+            width: 40px;
+            height: 40px;
+            background: #3b82f6;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            cursor: pointer;
+        }
+
+        /* Dashboard Grid */
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: 2fr 1fr;
+            gap: 24px;
+            margin-bottom: 24px;
+        }
+
+        /* Sales Overview Card */
+        .sales-card {
+            background: white;
+            border-radius: 20px;
+            padding: 1.5rem;
+            border: 1px solid #eef2f8;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+        }
+
+        .card-header h3 {
+            font-size: 1.1rem;
+            font-weight: 600;
+        }
+
+        .dropdown-select {
+            background: #f8fafc;
+            padding: 6px 12px;
+            border-radius: 8px;
+            font-size: 0.8rem;
+            border: 1px solid #eef2f8;
+            cursor: pointer;
+        }
+
+        .chart-container {
+            margin: 20px 0;
+        }
+
+        .bar-chart {
+            display: flex;
+            align-items: flex-end;
+            gap: 12px;
+            height: 200px;
+            margin-top: 20px;
+        }
+
+        .bar {
+            flex: 1;
+            background: #3b82f6;
+            border-radius: 8px 8px 0 0;
+        }
+
+        .bar:nth-child(1) { height: 140px; }
+        .bar:nth-child(2) { height: 180px; }
+        .bar:nth-child(3) { height: 120px; }
+        .bar:nth-child(4) { height: 200px; }
+        .bar:nth-child(5) { height: 160px; }
+        .bar:nth-child(6) { height: 220px; }
+        .bar:nth-child(7) { height: 130px; }
+        .bar:nth-child(8) { height: 190px; }
+
+        .x-axis {
+            display: flex;
+            justify-content: space-around;
+            margin-top: 12px;
+            font-size: 0.7rem;
+            color: #64748b;
+        }
+
+        .line-indicator {
+            margin-top: 16px;
+            color: #ef4444;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .legend {
+            display: flex;
+            gap: 20px;
+            margin-top: 16px;
+            font-size: 0.8rem;
+        }
+
+        .legend-color {
+            width: 12px;
+            height: 12px;
+            border-radius: 2px;
+            display: inline-block;
+            margin-right: 6px;
+        }
+
+        /* Right Column */
+        .right-column {
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        .yearly-card, .monthly-card, .transactions-card, .performers-card, .budget-card {
+            background: white;
+            border-radius: 20px;
+            padding: 1.5rem;
+            border: 1px solid #eef2f8;
+        }
+
+        .yearly-header, .budget-header {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 16px;
+        }
+
+        .yearly-amount, .monthly-amount {
+            font-size: 2rem;
+            font-weight: 800;
+            margin: 8px 0;
+        }
+
+        .trend-badge {
+            background: #e6f7ec;
+            color: #10b981;
+            padding: 2px 8px;
+            border-radius: 20px;
+            font-size: 0.7rem;
+        }
+
+        .mini-bar {
+            background: #eef2ff;
+            height: 60px;
+            border-radius: 8px;
+            margin: 16px 0;
+        }
+
+        .mini-bar-fill {
+            background: #3b82f6;
+            width: 75%;
+            height: 100%;
+            border-radius: 8px;
+        }
+
+        .transaction-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 12px 0;
+            border-bottom: 1px solid #f0f2f8;
+        }
+
+        .transaction-time {
+            font-weight: 600;
+            font-size: 0.9rem;
+        }
+
+        .transaction-desc {
+            color: #475569;
+            font-size: 0.8rem;
+        }
+
+        .transaction-amount {
+            font-weight: 700;
+        }
+
+        .performer-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 0;
+            border-bottom: 1px solid #f0f2f8;
+        }
+
+        .performer-avatar {
+            width: 40px;
+            height: 40px;
+            background: #eef2ff;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 700;
+        }
+
+        .budget-progress {
+            background: #eef2f8;
+            height: 8px;
+            border-radius: 10px;
+            margin: 16px 0;
+        }
+
+        .budget-progress-fill {
+            background: #3b82f6;
+            width: 68%;
+            height: 100%;
+            border-radius: 10px;
+        }
+
+        .bottom-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 24px;
+            margin-top: 8px;
+        }
+
+        @media (max-width: 1100px) {
+            .dashboard-grid, .bottom-row {
+                grid-template-columns: 1fr;
+            }
+            .main-content {
+                margin-left: 280px;
+                padding: 20px;
+            }
+        }
+
+        @media (max-width: 768px) {
+            .sidebar {
+                transform: translateX(-100%);
+                position: fixed;
+            }
+            .main-content {
+                margin-left: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+<div class="app">
+    <!-- ========== SIDEBAR - COMPLETE NAVIGATION (ALL ITEMS VISIBLE) ========== -->
+    <aside class="sidebar">
+        <div class="sidebar-header">
+            <div class="logo">
+                <i class="fas fa-chart-line"></i>
+                <span>Modernize</span>
+            </div>
+        </div>
+
+        <!-- HOME section -->
+        <div class="nav-label">HOME</div>
+        <ul class="nav-menu">
+            <li class="nav-item"><a href="#" class="nav-link active"><i class="fas fa-tachometer-alt"></i> Dashboard</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-chart-line"></i> Analytical</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-shopping-cart"></i> eCommerce</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-globe"></i> Front Pages</a></li>
+        </ul>
+
+        <div class="nav-divider"></div>
+
+        <!-- UI section -->
+        <div class="nav-label">UI</div>
+        <ul class="nav-menu">
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-square"></i> Buttons</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-exclamation-triangle"></i> Alerts</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-credit-card"></i> Card</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-font"></i> Typography</a></li>
+        </ul>
+
+        <div class="nav-divider"></div>
+
+        <!-- UI Elements section -->
+        <div class="nav-label">UI Elements</div>
+        <ul class="nav-menu">
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-cubes"></i> Components</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-layer-group"></i> Cards</a></li>
+            <li class="nav-item"><a href="#" class="nav-link"><i class="fas fa-table"></i> Forms</a></li>
+        </ul>
+    </aside>
+
+    <!-- ========== MAIN CONTENT ========== -->
+    <main class="main-content">
+        <!-- Top Bar -->
+        <div class="top-bar">
+            <div class="page-title">
+                <h1>Dashboard</h1>
+            </div>
+            <div class="header-actions">
+                <div class="search-box">
+                    <i class="fas fa-search"></i>
+                    <input type="text" placeholder="Search...">
+                </div>
+                <div class="avatar">
+                    <i class="fas fa-user"></i>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Grid: Sales Overview + Right Column -->
+        <div class="dashboard-grid">
+            <!-- Sales Overview Card -->
+            <div class="sales-card">
+                <div class="card-header">
+                    <h3>Sales Overview</h3>
+                    <select class="dropdown-select">
+                        <option>March 2025 ▼</option>
+                        <option>February 2025</option>
+                        <option>January 2025</option>
+                    </select>
+                </div>
+                <div class="chart-container">
+                    <div class="bar-chart">
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                        <div class="bar"></div>
+                    </div>
+                    <div class="x-axis">
+                        <span>16/08</span><span>17/08</span><span>18/08</span><span>19/08</span>
+                        <span>20/08</span><span>21/08</span><span>22/08</span><span>23/08</span>
+                    </div>
+                    <div class="line-indicator">
+                        <i class="fas fa-chart-line" style="color:#ef4444;"></i>
+                        <span><strong>+9%</strong> last year</span>
+                    </div>
+                    <div class="legend">
+                        <div><span class="legend-color" style="background:#3b82f6;"></span> Blue bars: $36,358</div>
+                        <div><span class="legend-color" style="background:#ef4444;"></span> Red line: +9% last year</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Column -->
+            <div class="right-column">
+                <!-- Yearly Breakup -->
+                <div class="yearly-card">
+                    <div class="yearly-header">
+                        <h3>Yearly Breakup</h3>
+                        <i class="fas fa-ellipsis-h"></i>
+                    </div>
+                    <div class="yearly-amount">$36,358</div>
+                    <div><span class="trend-badge"><i class="fas fa-arrow-up"></i> +9%</span> last year</div>
+                    <div class="mini-bar">
+                        <div class="mini-bar-fill"></div>
+                    </div>
+                    <select class="dropdown-select" style="margin-top: 12px;">
+                        <option>March 2025 ▼</option>
+                        <option>February 2025</option>
+                    </select>
+                </div>
+
+                <!-- Monthly Earnings -->
+                <div class="monthly-card">
+                    <h3>Monthly Earnings</h3>
+                    <div class="monthly-amount">$6,820</div>
+                    <div><span class="trend-badge"><i class="fas fa-arrow-up"></i> +9%</span> last year</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Row: Recent Transactions + Top Performers + Budget -->
+        <div class="bottom-row">
+            <!-- Recent Transactions -->
+            <div class="transactions-card">
+                <h3>Recent Transactions</h3>
+                <div class="transaction-item">
+                    <div>
+                        <div class="transaction-time">09:30</div>
+                        <div class="transaction-desc">Payment received from John Doe of $365.90</div>
+                    </div>
+                    <div class="transaction-amount">$365.90</div>
+                </div>
+                <div class="transaction-item">
+                    <div>
+                        <div class="transaction-time">11:45</div>
+                        <div class="transaction-desc">Payment received from Jane Smith of $1,240.00</div>
+                    </div>
+                    <div class="transaction-amount">$1,240.00</div>
+                </div>
+                <div class="transaction-item">
+                    <div>
+                        <div class="transaction-time">14:20</div>
+                        <div class="transaction-desc">Payment received from Mike Johnson of $589.30</div>
+                    </div>
+                    <div class="transaction-amount">$589.30</div>
+                </div>
+                <div class="transaction-item">
+                    <div>
+                        <div class="transaction-time">16:50</div>
+                        <div class="transaction-desc">Payment received from Sarah Williams of $892.45</div>
+                    </div>
+                    <div class="transaction-amount">$892.45</div>
+                </div>
+            </div>
+
+            <div>
+                <!-- Top Performers -->
+                <div class="performers-card" style="margin-bottom: 24px;">
+                    <h3>Top Performers</h3>
+                    <div class="performer-item">
+                        <div class="performer-avatar"><i class="fas fa-user"></i></div>
+                        <div><strong>Best Employees</strong><br><span style="font-size:0.75rem; color:#64748b;">John Doe · $12,450</span></div>
+                        <div style="margin-left: auto; color:#10b981;">+23%</div>
+                    </div>
+                    <div class="performer-item">
+                        <div class="performer-avatar"><i class="fas fa-user"></i></div>
+                        <div><strong>Best Employees</strong><br><span style="font-size:0.75rem; color:#64748b;">Jane Smith · $10,890</span></div>
+                        <div style="margin-left: auto; color:#10b981;">+18%</div>
+                    </div>
+                    <div class="performer-item">
+                        <div class="performer-avatar"><i class="fas fa-user"></i></div>
+                        <div><strong>Best Employees</strong><br><span style="font-size:0.75rem; color:#64748b;">Mike Johnson · $8,230</span></div>
+                        <div style="margin-left: auto; color:#10b981;">+12%</div>
+                    </div>
+                </div>
+
+                <!-- Budget -->
+                <div class="budget-card">
+                    <div class="budget-header">
+                        <h3>Budget</h3>
+                        <select class="dropdown-select">
+                            <option>March 2025 ▼</option>
+                        </select>
+                    </div>
+                    <div class="budget-progress">
+                        <div class="budget-progress-fill"></div>
+                    </div>
+                    <div style="display: flex; justify-content: space-between; margin-top: 12px;">
+                        <span>Spent: $24,500</span>
+                        <span>Remaining: $11,500</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+</div>
+</body>
+</html>
