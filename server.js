@@ -11,12 +11,13 @@ const examRoutes = require('./routes/exams');
 const testRoutes = require('./routes/tests');
 const userRoutes = require('./routes/users');
 const aiRoutes = require('./routes/ai');
-const adminPagesRoutes = require('./routes/adminPages');
-app.use('/api/admin-pages', adminPagesRoutes);
 const notificationRoutes = require('./routes/notifications');
 const leaderboardRoutes = require('./routes/leaderboard');
 const commentRoutes = require('./routes/comments');
+const adminRoutes = require('./routes/admin');
 const scoresRoutes = require('./routes/scores');
+const adminAuthRoutes = require('./routes/adminAuth');
+const adminPagesRoutes = require('./routes/adminPages');
 
 const app = express();
 
@@ -41,10 +42,16 @@ app.use(helmet({
 }));
 
 app.use(cors({
-    origin: ['https://oau-exam-cbt-practice.vercel.app', 'http://localhost:5500', 'http://127.0.0.1:5500', 'http://localhost:3000'],
+    origin: [
+        'https://oau-exam-cbt-practice.vercel.app',
+        'https://oau-exam-plug.vercel.app',
+        'http://localhost:5500',
+        'http://127.0.0.1:5500',
+        'http://localhost:3000'
+    ],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization']
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-token', 'x-ceo-password']
 }));
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
@@ -64,6 +71,8 @@ app.use('/api/leaderboard', leaderboardRoutes);
 app.use('/api/comments', commentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/scores', scoresRoutes);
+app.use('/api/admin-auth', adminAuthRoutes);
+app.use('/api/admin-pages', adminPagesRoutes);
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
@@ -77,7 +86,7 @@ app.get('/api/health', (req, res) => {
 
 // ==================== ROOT ====================
 app.get('/', (req, res) => {
-    res.json({ name: 'OAU Exam Cbt Practice API', version: '2.0.0' });
+    res.json({ name: 'OAU Exam CBT Practice API', version: '2.0.0' });
 });
 
 // ==================== 404 ====================
@@ -111,11 +120,11 @@ const PORT = process.env.PORT || 5000;
 
 connectDB().then(() => {
     app.listen(PORT, () => {
-        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-        console.log('🚀 OAU Exam Plug API v2.0');
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log('🚀 OAU Exam CBT Practice API v2.0');
         console.log('📡 Port:', PORT);
         console.log('🔗 Health: /api/health');
-        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     });
 });
 
