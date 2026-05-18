@@ -25,7 +25,7 @@ router.post('/verify-ceo', async (req, res) => {
         const { password } = req.body;
         if (!password) return res.status(400).json({ error: 'Password is required' });
         const CEO_PASSWORD = process.env.CEO_PASSWORD;
-        if (!CEO_PASSWORD) return res.status(500).json({ error: 'CEO password not configured' });
+        if (!CEO_PASSWORD) return res.status(500).json({ error: 'CEO password not configured on server' });
         if (password === CEO_PASSWORD) {
             res.json({ success: true, message: 'CEO verified', role: 'ceo', name: 'FrancisTech' });
         } else {
@@ -43,11 +43,9 @@ router.post('/admin-login', async (req, res) => {
         const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
         if (password !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Invalid password' });
         
-        // Check if admin exists and is approved
         const admin = await Admin.findOne({ email: email.toLowerCase().trim(), status: 'approved' });
-        if (!admin) return res.status(401).json({ error: 'Your email is not authorized. Contact CEO.' });
+        if (!admin) return res.status(401).json({ error: 'Your email is not authorized. Contact CEO or apply for admin access.' });
         
-        // Update last login
         admin.lastLogin = new Date();
         await admin.save();
         
@@ -76,29 +74,37 @@ router.post('/apply', async (req, res) => {
         } = req.body;
         
         if (!surname || !firstName || !email || !phone) {
-            return res.status(400).json({ error: 'Missing required fields' });
+            return res.status(400).json({ error: 'Missing required fields: surname, firstName, email, phone' });
         }
         
         if (!quizAnswers || !Array.isArray(quizAnswers) || quizAnswers.length < TECH_QUIZ.length) {
-            return res.status(400).json({ error: 'Please complete the tech quiz' });
+            return res.status(400).json({ error: 'Please complete all quiz questions' });
         }
         
         // Calculate quiz score
         let quizScore = 0;
         quizAnswers.forEach((answer, index) => {
-            if (answer === TECH_QUIZ[index].correctOption) quizScore++;
+            if (index < TECH_QUIZ.length && answer === TECH_QUIZ[index].correctOption) quizScore++;
         });
         
         const existing = await AdminApplication.findOne({ email: email.toLowerCase(), status: 'pending' });
-        if (existing) return res.status(400).json({ error: 'You already have a pending application.' });
+        if (existing) return res.status(400).json({ error: 'You already have a pending application. Please wait for approval.' });
         
         const application = await AdminApplication.create({
-            surname, firstName, yearsOfExperience, educationLevel,
-            phone, email: email.toLowerCase(), profilePicture,
-            quizAnswers, quizScore, quizTotal: TECH_QUIZ.length,
+            surname: surname.trim(),
+            firstName: firstName.trim(),
+            yearsOfExperience: yearsOfExperience || '',
+            educationLevel: educationLevel || '',
+            phone: phone.trim(),
+            email: email.toLowerCase().trim(),
+            profilePicture: profilePicture || '',
+            quizAnswers,
+            quizScore,
+            quizTotal: TECH_QUIZ.length,
             ipAddress: ipAddress || req.ip,
             browser: browser || req.headers['user-agent'],
-            status: 'pending', appliedAt: new Date()
+            status: 'pending',
+            appliedAt: new Date()
         });
         
         console.log(`📝 New admin application: ${firstName} ${surname} (${email}) - Quiz: ${quizScore}/${TECH_QUIZ.length}`);
@@ -109,26 +115,37 @@ router.post('/apply', async (req, res) => {
         });
     } catch (error) {
         console.error('Apply error:', error);
-        res.status(500).json({ error: 'Failed to submit application' });
+        res.status(500).json({ error: 'Failed to submit application. Please try again.' });
     }
 });
 
-// Get tech quiz questions (public)
+// Get quiz questions
 router.get('/quiz-questions', (req, res) => {
     const questions = TECH_QUIZ.map(q => ({ text: q.text, options: q.options }));
     res.json({ success: true, questions });
 });
 
-// ==================== CEO: MANAGE APPLICATIONS ====================
+// Check application status
+router.get('/application-status/:email', async (req, res) => {
+    try {
+        const email = req.params.email.toLowerCase();
+        const application = await AdminApplication.findOne({ email }).sort({ appliedAt: -1 });
+        if (!application) return res.json({ success: true, found: false });
+        res.json({ success: true, found: true, status: application.status, appliedAt: application.appliedAt });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// ==================== CEO MIDDLEWARE ====================
 const ceoAuth = async (req, res, next) => {
     const ceoPassword = req.headers['x-ceo-password'];
     const CEO_PASSWORD = process.env.CEO_PASSWORD;
     if (!ceoPassword) return res.status(401).json({ error: 'CEO password required' });
+    if (!CEO_PASSWORD) return res.status(500).json({ error: 'CEO password not configured' });
     if (ceoPassword !== CEO_PASSWORD) return res.status(401).json({ error: 'Invalid CEO password' });
     next();
 };
 
-// Get all applications
+// ==================== CEO: APPLICATIONS ====================
 router.get('/applications', ceoAuth, async (req, res) => {
     try {
         const applications = await AdminApplication.find().sort({ appliedAt: -1 });
@@ -142,7 +159,6 @@ router.get('/applications', ceoAuth, async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get single application with full details
 router.get('/applications/:id', ceoAuth, async (req, res) => {
     try {
         const application = await AdminApplication.findById(req.params.id);
@@ -151,10 +167,9 @@ router.get('/applications/:id', ceoAuth, async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Approve application - creates Admin account
 router.put('/applications/:id', ceoAuth, async (req, res) => {
     try {
-        const { status, adminPassword, role, notes } = req.body;
+        const { status, role, notes } = req.body;
         if (!status || !['approved', 'rejected'].includes(status)) {
             return res.status(400).json({ error: 'Status must be approved or rejected' });
         }
@@ -167,7 +182,6 @@ router.put('/applications/:id', ceoAuth, async (req, res) => {
         application.notes = notes || '';
         
         if (status === 'approved') {
-            // Create admin account
             await Admin.findOneAndUpdate(
                 { email: application.email },
                 {
@@ -178,14 +192,10 @@ router.put('/applications/:id', ceoAuth, async (req, res) => {
                     profilePicture: application.profilePicture,
                     role: role || 'admin',
                     status: 'approved',
-                    approvedAt: new Date(),
-                    performanceRate: 0,
-                    totalContributions: 0
+                    approvedAt: new Date()
                 },
                 { upsert: true, new: true }
             );
-            
-            application.adminPassword = process.env.ADMIN_PASSWORD;
         }
         
         await application.save();
@@ -193,14 +203,12 @@ router.put('/applications/:id', ceoAuth, async (req, res) => {
         res.json({ 
             success: true, 
             application,
-            message: status === 'approved' 
-                ? `✅ Approved! Admin account created. Send email with login details.` 
-                : `❌ Application rejected.`
+            message: status === 'approved' ? '✅ Approved! Admin account created.' : '❌ Application rejected.'
         });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// CEO: Get all approved admins
+// ==================== CEO: MANAGE ADMINS ====================
 router.get('/admins', ceoAuth, async (req, res) => {
     try {
         const admins = await Admin.find({ status: 'approved' }).sort({ approvedAt: -1 });
@@ -208,16 +216,14 @@ router.get('/admins', ceoAuth, async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// CEO: Remove admin
 router.delete('/admins/:id', ceoAuth, async (req, res) => {
     try {
-        const admin = await Admin.findByIdAndUpdate(req.params.id, { status: 'removed' });
+        const admin = await Admin.findByIdAndUpdate(req.params.id, { status: 'removed' }, { new: true });
         if (!admin) return res.status(404).json({ error: 'Admin not found' });
-        res.json({ success: true, message: `${admin.firstName} ${admin.surname} removed` });
+        res.json({ success: true, message: `${admin.firstName} ${admin.surname} removed from admin access` });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// CEO: Update admin role
 router.put('/admins/:id', ceoAuth, async (req, res) => {
     try {
         const { role, notes } = req.body;
@@ -227,31 +233,28 @@ router.put('/admins/:id', ceoAuth, async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// CEO: Get admin contributions
 router.get('/admin-contributions/:adminId', ceoAuth, async (req, res) => {
     try {
         const admin = await Admin.findById(req.params.adminId);
         if (!admin) return res.status(404).json({ error: 'Admin not found' });
         
         const Question = require('../models/Question');
-        const Course = require('../models/Course');
         const CourseMaterial = require('../models/CourseMaterial');
         
-        const [questions, courses, materials] = await Promise.all([
-            Question.find({ createdBy: admin._id }).countDocuments(),
-            Course.find({}).countDocuments(), // Approximate
-            CourseMaterial.find({ uploadedBy: admin._id }).countDocuments()
+        const [questions, materials] = await Promise.all([
+            Question.countDocuments({ createdBy: admin._id }),
+            CourseMaterial.countDocuments({ uploadedBy: admin._id })
         ]);
         
         res.json({ 
             success: true, 
-            admin: { name: `${admin.firstName} ${admin.surname}`, email: admin.email },
-            contributions: { questions, courses, materials }
+            admin: { name: `${admin.firstName} ${admin.surname}`, email: admin.email, role: admin.role },
+            contributions: { questions, materials }
         });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== APP ANALYSIS (CEO) ====================
+// ==================== CEO: APP ANALYSIS ====================
 router.get('/app-analysis', ceoAuth, async (req, res) => {
     try {
         const totalUsers = await User.countDocuments();
@@ -260,23 +263,19 @@ router.get('/app-analysis', ceoAuth, async (req, res) => {
         const totalCourses = await require('../models/Course').countDocuments();
         const totalMaterials = await require('../models/CourseMaterial').countDocuments();
         
-        // Active users (logged in within 7 days)
         const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
         const activeUsers = await User.countDocuments({ lastLogin: { $gte: weekAgo } });
         
-        // Users by faculty
         const usersByFaculty = await User.aggregate([
             { $group: { _id: '$faculty', count: { $sum: 1 } } },
             { $sort: { count: -1 } }
         ]);
         
-        // Users by level
         const usersByLevel = await User.aggregate([
             { $group: { _id: '$level', count: { $sum: 1 } } },
             { $sort: { _id: 1 } }
         ]);
         
-        // Top exam takers
         const topUsers = await User.find()
             .select('fullName username faculty level examsTaken currentStreak profilePicture')
             .sort({ examsTaken: -1 })
