@@ -3,48 +3,27 @@ const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
     fullName: { type: String, required: true },
-    username: { type: String, required: true, unique: true, lowercase: true },
-    email: { type: String, sparse: true, lowercase: true },
+    username: { type: String, required: true, unique: true },
+    email: { type: String, unique: true, sparse: true },
     password: { type: String, required: true },
-    faculty: { type: String, required: true },
-    department: { type: String, required: true },
-    level: { type: String, required: true, default: '100' },
-    securityQuestion: { type: String, required: true },
-    securityAnswer: { type: String, required: true },
-    profilePicture: { type: String, default: null },
+    faculty: { type: String, default: '' },
+    department: { type: String, default: '' },
+    level: { type: String, default: '100' },
+    profilePicture: { type: String, default: '' },
+    hasProfilePicture: { type: Boolean, default: false },
     isAdmin: { type: Boolean, default: false },
     examsTaken: { type: Number, default: 0 },
     testsTaken: { type: Number, default: 0 },
-    totalStudyTime: { type: Number, default: 0 },
     currentStreak: { type: Number, default: 0 },
-    longestStreak: { type: Number, default: 0 },
-    lastActive: { type: Date, default: Date.now },
-    averageScore: { type: Number, default: 0 },
-    scores: [{
-        course: String,
-        score: Number,
-        totalQuestions: Number,
-        percentage: Number,
-        mode: { type: String, enum: ['exam', 'test'] },
-        answers: [{ type: Number }],
-        questions: [{
-            text: String,
-            options: [String],
-            correctOption: Number,
-            explanation: String
-        }],
-        date: { type: Date, default: Date.now }
-    }],
-    achievements: [{
-        name: String,
-        description: String,
-        icon: String,
-        dateEarned: { type: Date, default: Date.now }
-    }],
-    preferences: {
-        darkMode: { type: Boolean, default: false },
-        emailNotifications: { type: Boolean, default: true }
-    },
+    totalStudyTime: { type: Number, default: 0 },
+    leaderboardRank: { type: Number, default: 0 },
+    referralCount: { type: Number, default: 0 },
+    referralLink: { type: String, default: '' },
+    ipAddress: { type: String, default: '' },
+    postalCode: { type: String, default: '' },
+    lastLogin: { type: Date },
+    securityQuestion: { type: String, default: '' },
+    securityAnswer: { type: String, default: '' },
     createdAt: { type: Date, default: Date.now }
 });
 
@@ -55,16 +34,7 @@ userSchema.pre('save', async function(next) {
 });
 
 userSchema.methods.comparePassword = async function(candidatePassword) {
-    return await bcrypt.compare(candidatePassword, this.password);
-};
-
-userSchema.methods.getAverageScore = function() {
-    if (!this.scores.length) return 0;
-    let totalPct = 0;
-    this.scores.forEach(s => {
-        totalPct += (s.percentage !== undefined ? s.percentage : (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0));
-    });
-    return Math.round(totalPct / this.scores.length);
+    return bcrypt.compare(candidatePassword, this.password);
 };
 
 module.exports = mongoose.model('User', userSchema);
