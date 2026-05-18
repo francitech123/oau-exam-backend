@@ -297,10 +297,25 @@ router.put('/courses/:code/settings', async (req, res) => {
         res.json({ success: true, course, message: `✅ ${course.code} updated` });
     } catch (error) { res.status(500).json({ error: 'Failed to update settings' }); }
 });
-
 router.put('/courses/bulk-timer', async (req, res) => {
     try {
         const { courseCodes, mode, timeLimit, numberOfQuestions } = req.body;
-        if (!Array.isArray(courseCodes) || courseCodes.length === 0) return res.status(400).json({ error: 'Provide course codes array' });
-        const updateField = mode === 'test' ? { 'testSettings.timeLimit': parseInt(timeLimit), 'testSettings.numberOfQuestions': parseInt(numberOfQuestions) } : { 'examSettings.timeLimit': parseInt(timeLimit), 'examSettings.numberOfQuestions': parseInt(numberOfQuestions) };
-        const result = await Course.updateMany({ code: { $in: courseCodes.map(c => c.toUpperCase()) } }, updateField
+        if (!Array.isArray(courseCodes) || courseCodes.length === 0) {
+            return res.status(400).json({ error: 'Provide course codes array' });
+        }
+        const updateField = mode === 'test' 
+            ? { 'testSettings.timeLimit': parseInt(timeLimit), 'testSettings.numberOfQuestions': parseInt(numberOfQuestions) }
+            : { 'examSettings.timeLimit': parseInt(timeLimit), 'examSettings.numberOfQuestions': parseInt(numberOfQuestions) };
+        const result = await Course.updateMany(
+            { code: { $in: courseCodes.map(c => c.toUpperCase()) } },
+            updateField
+        );
+        res.json({ 
+            success: true, 
+            modified: result.modifiedCount,
+            message: `Updated ${mode} for ${result.modifiedCount} courses` 
+        });
+    } catch (error) { 
+        res.status(500).json({ error: 'Failed to bulk update' }); 
+    }
+})
