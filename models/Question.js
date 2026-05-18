@@ -1,15 +1,9 @@
 const mongoose = require('mongoose');
 
 const questionSchema = new mongoose.Schema({
-    courseCode: { type: String, required: true, index: true },
-    courseName: String,
-    mode: { 
-        type: String, 
-        required: true, 
-        enum: ['exam', 'test', 'both'],
-        default: 'both',
-        index: true 
-    },
+    courseCode: { type: String, required: true, uppercase: true, index: true },
+    courseName: { type: String, default: '' },
+    mode: { type: String, required: true, enum: ['exam', 'test', 'practice'], index: true },
     text: { type: String, required: true },
     options: [{ type: String, required: true }],
     correctOption: { type: Number, required: true, min: 0, max: 3 },
@@ -23,5 +17,6 @@ const questionSchema = new mongoose.Schema({
 });
 
 questionSchema.index({ courseCode: 1, mode: 1 });
+questionSchema.index({ text: 'text' });
 
 module.exports = mongoose.model('Question', questionSchema);
