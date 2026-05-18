@@ -15,6 +15,7 @@ const userSchema = new mongoose.Schema({
     examsTaken: { type: Number, default: 0 },
     testsTaken: { type: Number, default: 0 },
     currentStreak: { type: Number, default: 0 },
+    longestStreak: { type: Number, default: 0 },
     totalStudyTime: { type: Number, default: 0 },
     leaderboardRank: { type: Number, default: 0 },
     referralCount: { type: Number, default: 0 },
@@ -22,17 +23,44 @@ const userSchema = new mongoose.Schema({
     ipAddress: { type: String, default: '' },
     postalCode: { type: String, default: '' },
     lastLogin: { type: Date },
+    lastActive: { type: Date },
     securityQuestion: { type: String, default: '' },
     securityAnswer: { type: String, default: '' },
+    scores: [{
+        course: { type: String },
+        courseCode: { type: String },
+        score: { type: Number },
+        percentage: { type: Number },
+        totalQuestions: { type: Number },
+        correctAnswers: { type: Number },
+        mode: { type: String, enum: ['exam', 'test'] },
+        timeSpent: { type: Number },
+        date: { type: Date, default: Date.now }
+    }],
+    achievements: [{
+        title: { type: String },
+        description: { type: String },
+        icon: { type: String },
+        dateEarned: { type: Date, default: Date.now }
+    }],
+    preferences: {
+        darkMode: { type: Boolean, default: false },
+        emailNotifications: { type: Boolean, default: true },
+        pushNotifications: { type: Boolean, default: true },
+        studyReminderTime: { type: String, default: '' }
+    },
+    averageScore: { type: Number, default: 0 },
     createdAt: { type: Date, default: Date.now }
 });
 
+// Hash password before saving
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) return next();
     this.password = await bcrypt.hash(this.password, 12);
     next();
 });
 
+// Compare password method
 userSchema.methods.comparePassword = async function(candidatePassword) {
     return bcrypt.compare(candidatePassword, this.password);
 };
