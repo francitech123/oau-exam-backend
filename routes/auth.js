@@ -45,6 +45,9 @@ router.post('/register', async (req, res) => {
             }
         }
 
+        // Generate unique referral link
+        const referralLink = username.toLowerCase() + '-' + Math.random().toString(36).substring(2, 8);
+
         // Create user
         const user = await User.create({
             fullName,
@@ -57,21 +60,31 @@ router.post('/register', async (req, res) => {
             securityQuestion,
             securityAnswer: securityAnswer.toLowerCase(),
             lastActive: new Date(),
+            lastLogin: new Date(),
             currentStreak: 1,
             longestStreak: 1,
             examsTaken: 0,
             testsTaken: 0,
             totalStudyTime: 0,
+            referralLink,
+            referralCount: 0,
+            leaderboardRank: 0,
             scores: [],
             achievements: [],
-            isAdmin: false
+            isAdmin: false,
+            preferences: {
+                darkMode: false,
+                emailNotifications: true,
+                pushNotifications: true,
+                studyReminderTime: ''
+            }
         });
 
         // Create welcome notification
         try {
             await Notification.create({
                 user: user._id,
-                title: '🎉 Welcome to OAU Exam Cbt Practice!',
+                title: '🎉 Welcome to OAU Exam CBT Practice!',
                 message: `Welcome ${fullName.split(' ')[0]}! Start practicing for your exams today. 14 faculties with 100 level courses available.`,
                 type: 'success'
             });
@@ -102,8 +115,12 @@ router.post('/register', async (req, res) => {
                 currentStreak: 1,
                 longestStreak: 1,
                 averageScore: 0,
+                leaderboardRank: 0,
+                referralCount: 0,
+                referralLink: user.referralLink,
                 scores: [],
                 achievements: [],
+                preferences: user.preferences,
                 isAdmin: false,
                 createdAt: user.createdAt
             }
@@ -150,6 +167,11 @@ router.post('/login', async (req, res) => {
             averageScore = Math.round(sumOfPercentages / user.scores.length);
         }
 
+        // Update last login
+        user.lastLogin = new Date();
+        user.lastActive = new Date();
+        await user.save();
+
         // Generate token
         const token = generateToken(user._id);
 
@@ -167,18 +189,23 @@ router.post('/login', async (req, res) => {
                 department: user.department,
                 level: user.level,
                 profilePicture: user.profilePicture,
+                hasProfilePicture: user.hasProfilePicture || false,
                 examsTaken: user.examsTaken || 0,
                 testsTaken: user.testsTaken || 0,
                 totalStudyTime: user.totalStudyTime || 0,
                 currentStreak: user.currentStreak || 0,
                 longestStreak: user.longestStreak || 0,
                 averageScore: averageScore,
+                leaderboardRank: user.leaderboardRank || 0,
+                referralCount: user.referralCount || 0,
+                referralLink: user.referralLink || '',
                 scores: user.scores || [],
                 achievements: user.achievements || [],
-                isAdmin: user.isAdmin || false,
                 preferences: user.preferences || {},
+                isAdmin: user.isAdmin || false,
                 createdAt: user.createdAt,
-                lastActive: user.lastActive
+                lastActive: user.lastActive,
+                lastLogin: user.lastLogin
             }
         });
 
@@ -203,7 +230,6 @@ router.get('/me', protect, async (req, res) => {
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
             const sumOfPercentages = user.scores.reduce((sum, s) => {
-                // Use stored percentage if available, otherwise calculate from score/total
                 const pct = s.percentage || 
                     (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
                 return sum + pct;
@@ -228,6 +254,7 @@ router.get('/me', protect, async (req, res) => {
                 department: user.department,
                 level: user.level,
                 profilePicture: user.profilePicture,
+                hasProfilePicture: user.hasProfilePicture || false,
                 isAdmin: user.isAdmin || false,
                 examsTaken: user.examsTaken || 0,
                 testsTaken: user.testsTaken || 0,
@@ -235,10 +262,14 @@ router.get('/me', protect, async (req, res) => {
                 currentStreak: user.currentStreak || 0,
                 longestStreak: user.longestStreak || 0,
                 averageScore: averageScore,
+                leaderboardRank: user.leaderboardRank || 0,
+                referralCount: user.referralCount || 0,
+                referralLink: user.referralLink || '',
                 scores: user.scores || [],
                 achievements: user.achievements || [],
                 preferences: user.preferences || {},
                 lastActive: user.lastActive,
+                lastLogin: user.lastLogin,
                 createdAt: user.createdAt
             }
         });
