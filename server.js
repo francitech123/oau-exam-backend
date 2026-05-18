@@ -21,7 +21,7 @@ const adminPagesRoutes = require('./routes/adminPages');
 
 const app = express();
 
-// ==================== TRUST PROXY (FIX FOR RENDER) ====================
+// ==================== TRUST PROXY ====================
 app.set('trust proxy', 1);
 
 // ==================== SECURITY ====================
@@ -51,7 +51,7 @@ app.use(cors({
     ],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-token', 'x-ceo-password']
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-admin-token', 'x-admin-email', 'x-ceo-password']
 }));
 
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 200 });
