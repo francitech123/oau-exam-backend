@@ -20,7 +20,6 @@ const courseMaterialSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
-// Index for faster queries
 courseMaterialSchema.index({ faculty: 1, level: 1, type: 1 });
 courseMaterialSchema.index({ courseCode: 1 });
 
