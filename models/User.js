@@ -26,6 +26,11 @@ const userSchema = new mongoose.Schema({
     lastActive: { type: Date },
     securityQuestion: { type: String, default: '' },
     securityAnswer: { type: String, default: '' },
+    studyGoals: {
+    dailyQuestions: { type: Number, default: 0 },
+    weeklyExams: { type: Number, default: 0 },
+    targetScore: { type: Number, default: 70 }
+},
     scores: [{
         course: { type: String },
         courseCode: { type: String },
