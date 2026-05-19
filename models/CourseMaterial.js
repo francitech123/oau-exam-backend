@@ -13,6 +13,7 @@ const courseMaterialSchema = new mongoose.Schema({
     semester: { type: String, enum: ['first', 'second'], default: 'first' },
     fileData: { type: String, default: '' },
     fileName: { type: String, default: 'file' },
+    youtubeLink: { type: String, default: '' },
     fileSize: { type: Number, default: 0 },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     downloads: { type: Number, default: 0 },
