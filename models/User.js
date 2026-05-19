@@ -32,7 +32,7 @@ const userSchema = new mongoose.Schema({
     targetScore: { type: Number, default: 70 }
 },
     scores: [{
-        course: { type: String },
+        course: { type: String }
         courseCode: { type: String },
         score: { type: Number },
         percentage: { type: Number },
