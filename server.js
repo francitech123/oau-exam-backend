@@ -17,6 +17,7 @@ const commentRoutes = require('./routes/comments');
 const adminRoutes = require('./routes/admin');
 const scoresRoutes = require('./routes/scores');
 const adminAuthRoutes = require('./routes/adminAuth');
+const chatRoutes = require('./routes/chat');
 const adminPagesRoutes = require('./routes/adminPages');
 
 const app = express();
@@ -72,6 +73,7 @@ app.use('/api/comments', commentRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/scores', scoresRoutes);
 app.use('/api/admin-auth', adminAuthRoutes);
+app.use('/api/chat', chatRoutes);
 app.use('/api/admin-pages', adminPagesRoutes);
 
 // ==================== HEALTH CHECK ====================
