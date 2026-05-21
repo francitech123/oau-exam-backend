@@ -10,13 +10,6 @@ const verifyAccess = async (req, res, next) => {
     
     if (!adminToken) return res.status(401).json({ error: 'Password required' });
     
-    // Check against CEO password
-    if (adminToken === process.env.CEO_PASSWORD) {
-        req.role = 'ceo';
-        req.ceoName = 'FrancisTech';
-        return next();
-    }
-    
     // Check against fixed admin password
     if (adminToken === process.env.ADMIN_PASSWORD) {
         if (email) {
