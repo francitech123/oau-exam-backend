@@ -4,12 +4,9 @@ const AdminApplication = require('../models/AdminApplication');
 const Admin = require('../models/Admin');
 const User = require('../models/User');
 const nodemailer = require('nodemailer');
-const express = require('express');
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/auth');
-const router = express.Router();
 
 // ==================== SIMPLE TECH QUIZ (10 Questions) ====================
 const TECH_QUIZ = [
