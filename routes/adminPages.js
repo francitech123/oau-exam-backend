@@ -3,7 +3,7 @@ const router = express.Router();
 const Admin = require('../models/Admin');
 const AdminApplication = require('../models/AdminApplication');
 
-// Verify admin token with role detection
+// Verify admin token - Admin only (no CEO check here)
 const verifyAccess = async (req, res, next) => {
     const adminToken = req.headers['x-admin-token'] || req.query.token;
     const email = req.headers['x-admin-email'] || req.query.email;
@@ -23,23 +23,15 @@ const verifyAccess = async (req, res, next) => {
             if (pending) return res.status(403).json({ error: 'Application still pending approval' });
             return res.status(403).json({ error: 'Email not authorized. Contact CEO.' });
         }
-        req.role = 'unknown';
+        req.role = 'authenticated';
         return next();
     }
     
     res.status(401).json({ error: 'Invalid credentials' });
 };
 
-// Verify page access
+// Verify page access - Admin only
 router.get('/verify', verifyAccess, (req, res) => {
-    if (req.role === 'ceo') {
-        return res.json({ 
-            success: true, 
-            role: 'ceo', 
-            name: 'FrancisTech', 
-            message: 'CEO verified' 
-        });
-    }
     if (req.role === 'admin' && req.admin) {
         return res.json({ 
             success: true, 
@@ -57,6 +49,19 @@ router.get('/verify', verifyAccess, (req, res) => {
         });
     }
     res.json({ success: true, role: 'authenticated', message: 'Password verified' });
+});
+
+// Separate CEO verification
+router.post('/verify-ceo', async (req, res) => {
+    try {
+        const { password } = req.body;
+        if (!password) return res.status(400).json({ error: 'Password required' });
+        if (password === process.env.CEO_PASSWORD) {
+            res.json({ success: true, role: 'ceo', name: 'FrancisTech' });
+        } else {
+            res.status(401).json({ error: 'Invalid CEO password' });
+        }
+    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 module.exports = router;
