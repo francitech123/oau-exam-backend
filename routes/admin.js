@@ -301,4 +301,101 @@ router.put('/courses/bulk-timer', async (req, res) => {
 router.delete('/courses/:code', async (req, res) => {
     try {
         const code = req.params.code.toUpperCase();
-        await Promise.all([Course.findOneAndDelete({ code }), Question.deleteMany({ courseCode: code }), CourseMaterial.deleteMan
+        await Promise.all([Course.findOneAndDelete({ code }), Question.deleteMany({ courseCode: code }), CourseMaterial.deleteMany({ courseCode: code })]);
+        res.json({ success: true });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== SEED COURSES ====================
+router.post('/seed-courses', async (req, res) => {
+    try {
+        const allCourses = [
+            { code: 'GST 111', name: 'Use of English I', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #6366f1)', icon: 'fa-language', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
+            { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
+        ];
+        let count = 0;
+        for (const c of allCourses) { await Course.findOneAndUpdate({ code: c.code }, { ...c, mode: 'both', isActive: true }, { upsert: true, new: true }); count++; }
+        res.json({ success: true, message: `${count} courses seeded` });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== DASHBOARD & STATS ====================
+router.get('/dashboard', async (req, res) => {
+    try {
+        const courses = await Course.find();
+        let totalTestQ = 0, totalExamQ = 0, ready = 0;
+        const notReady = [];
+        for (const c of courses) {
+            const [tCount, eCount] = await Promise.all([Question.countDocuments({ courseCode: c.code, mode: 'test', isActive: true }), Question.countDocuments({ courseCode: c.code, mode: 'exam', isActive: true })]);
+            totalTestQ += tCount; totalExamQ += eCount;
+            const tReady = tCount >= c.testSettings.numberOfQuestions, eReady = eCount >= c.examSettings.numberOfQuestions;
+            if (tReady && eReady) ready++;
+            else notReady.push({ code: c.code, name: c.name, faculty: c.faculty, test: `${tCount}/${c.testSettings.numberOfQuestions}`, exam: `${eCount}/${c.examSettings.numberOfQuestions}`, testReady: tReady, examReady: eReady });
+        }
+        res.json({ success: true, totalCourses: courses.length, coursesReady: ready, coursesNotReady: notReady.slice(0, 20), totalNotReady: notReady.length, totalTestQuestions: totalTestQ, totalExamQuestions: totalExamQ, totalUsers: await User.countDocuments() });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.get('/stats', async (req, res) => {
+    try {
+        const [totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials] = await Promise.all([User.countDocuments(), Question.countDocuments(), Course.countDocuments(), Notification.countDocuments(), CourseMaterial.countDocuments()]);
+        res.json({ success: true, totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials, totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }) });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== USER MANAGEMENT ====================
+router.get('/users', async (req, res) => {
+    try { res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.get('/users/search', async (req, res) => {
+    try {
+        const { q } = req.query;
+        if (!q) return res.json({ success: true, users: [] });
+        res.json({ success: true, users: await User.find({ $or: [{ fullName: new RegExp(q, 'i') }, { username: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }, { faculty: new RegExp(q, 'i') }] }).select('fullName username email faculty department level profilePicture examsTaken currentStreak').limit(20) });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+router.get('/users/:id/performance', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id).select('fullName username email faculty department level profilePicture examsTaken testsTaken currentStreak totalStudyTime leaderboardRank referralCount lastLogin ipAddress postalCode');
+        if (!user) return res.status(404).json({ error: 'Not found' });
+        res.json({ success: true, user });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+router.delete('/users/:id', async (req, res) => {
+    try { await Promise.all([Notification.deleteMany({ user: req.params.id }), User.findByIdAndDelete(req.params.id)]); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.put('/users/:id/toggle-admin', async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ error: 'Not found' });
+        user.isAdmin = !user.isAdmin; await user.save();
+        res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'admin' : 'user'}` });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== NOTIFICATIONS ====================
+router.post('/notifications/test', async (req, res) => {
+    try { res.status(201).json({ success: true, notification: await Notification.create({ user: req.user._id, title: req.body.title || 'Test', message: req.body.message || 'Test', type: req.body.type || 'info' }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.post('/notifications/global', async (req, res) => {
+    try {
+        const users = await User.find({}, '_id');
+        if (users.length) await Notification.insertMany(users.map(u => ({ user: u._id, title: req.body.title || 'Announcement', message: req.body.message || 'Update', type: req.body.type || 'update', isGlobal: true })));
+        res.status(201).json({ success: true, recipientCount: users.length });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.post('/notifications/private', async (req, res) => {
+    try {
+        const { userId, title, message, type } = req.body;
+        if (!userId || !title || !message) return res.status(400).json({ error: 'Missing fields' });
+        res.status(201).json({ success: true, notification: await Notification.create({ user: userId, title, message, type: type || 'info' }) });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+module.exports = router;
