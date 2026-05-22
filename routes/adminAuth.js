@@ -7,61 +7,100 @@ const nodemailer = require('nodemailer');
 
 // ==================== SIMPLE TECH QUIZ ====================
 const TECH_QUIZ = [
-    { text: 'What does "www" stand for in a website address?', options: ['World Wide Web', 'Web World Wide', 'Wide World Web', 'Web Wide World'], correctOption: 0 },
+    { text: 'What does "www" stand for?', options: ['World Wide Web', 'Web World Wide', 'Wide World Web', 'Web Wide World'], correctOption: 0 },
     { text: 'Which device is used to type on a computer?', options: ['Mouse', 'Keyboard', 'Monitor', 'Speaker'], correctOption: 1 },
     { text: 'What is the most popular search engine?', options: ['Bing', 'Yahoo', 'Google', 'Ask'], correctOption: 2 },
     { text: 'What does "email" stand for?', options: ['Electronic Mail', 'Electric Mail', 'Easy Mail', 'Express Mail'], correctOption: 0 },
-    { text: 'Which of these is a web browser?', options: ['Windows', 'Chrome', 'Android', 'iOS'], correctOption: 1 },
-    { text: 'What is a smartphone used for?', options: ['Only calling', 'Only texting', 'Multiple functions like calls, internet, apps', 'Only taking photos'], correctOption: 2 },
-    { text: 'What does "WiFi" allow you to do?', options: ['Connect to internet wirelessly', 'Make phone calls only', 'Watch TV only', 'Play games only'], correctOption: 0 },
-    { text: 'Which app is used for sending instant messages?', options: ['Calculator', 'Calendar', 'WhatsApp', 'Clock'], correctOption: 2 },
-    { text: 'What is a password used for?', options: ['To open doors', 'To secure your account', 'To cook food', 'To drive a car'], correctOption: 1 },
-    { text: 'What should you do if you receive a suspicious email?', options: ['Open it immediately', 'Click all links', 'Delete it or report as spam', 'Forward to everyone'], correctOption: 2 }
+    { text: 'Which is a web browser?', options: ['Windows', 'Chrome', 'Android', 'iOS'], correctOption: 1 },
+    { text: 'What is a smartphone used for?', options: ['Only calling', 'Only texting', 'Multiple functions', 'Only photos'], correctOption: 2 },
+    { text: 'What does WiFi do?', options: ['Connect wirelessly', 'Make calls', 'Watch TV', 'Play games'], correctOption: 0 },
+    { text: 'Which app sends instant messages?', options: ['Calculator', 'Calendar', 'WhatsApp', 'Clock'], correctOption: 2 },
+    { text: 'What is a password for?', options: ['Open doors', 'Secure account', 'Cook food', 'Drive car'], correctOption: 1 },
+    { text: 'What to do with suspicious email?', options: ['Open it', 'Click links', 'Delete/report spam', 'Forward all'], correctOption: 2 }
 ];
 
 // ==================== CEO VERIFY ====================
 router.post('/verify-ceo', async (req, res) => {
     try {
         const { password } = req.body;
-        if (!password) return res.status(400).json({ error: 'Password is required' });
+        if (!password) return res.status(400).json({ error: 'Password required' });
         const CEO_PASSWORD = process.env.CEO_PASSWORD;
-        if (!CEO_PASSWORD) return res.status(500).json({ error: 'CEO password not configured on server' });
+        if (!CEO_PASSWORD) return res.status(500).json({ error: 'CEO password not configured' });
         if (password === CEO_PASSWORD) {
-            res.json({ success: true, message: 'CEO verified', role: 'ceo', name: 'FrancisTech' });
+            res.json({ success: true, role: 'ceo', name: 'FrancisTech' });
         } else {
             res.status(401).json({ error: 'Incorrect password' });
         }
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== ADMIN LOGIN (NO CEO DEPENDENCY) ====================
+// ==================== ADMIN LOGIN (FIXED) ====================
 router.post('/admin-login', async (req, res) => {
     try {
         const { email, password } = req.body;
-        if (!email || !password) return res.status(400).json({ error: 'Email and password required' });
+        console.log('🔑 Admin login attempt:', email);
         
-        // Check password against environment variable
+        if (!email || !password) {
+            return res.status(400).json({ error: 'Email and password required' });
+        }
+        
+        // Check password
         const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
-        if (!ADMIN_PASSWORD) return res.status(500).json({ error: 'Admin password not configured on server' });
-        if (password !== ADMIN_PASSWORD) return res.status(401).json({ error: 'Invalid password' });
+        if (!ADMIN_PASSWORD) {
+            console.error('❌ ADMIN_PASSWORD not set in environment');
+            return res.status(500).json({ error: 'Server configuration error' });
+        }
         
-        // Check if admin exists and is approved
-        const admin = await Admin.findOne({ email: email.toLowerCase().trim(), status: 'approved' });
+        if (password !== ADMIN_PASSWORD) {
+            console.log('❌ Invalid password for:', email);
+            return res.status(401).json({ error: 'Invalid password' });
+        }
+        
+        // Find admin - case insensitive
+        const adminEmail = email.toLowerCase().trim();
+        console.log('🔍 Looking for admin:', adminEmail);
+        
+        let admin = await Admin.findOne({ email: adminEmail, status: 'approved' });
+        
+        // If not found in admins, check applications
         if (!admin) {
-            // Check if there's a pending application
-            const pending = await AdminApplication.findOne({ email: email.toLowerCase().trim(), status: 'pending' });
-            if (pending) return res.status(401).json({ error: 'Your application is still pending approval. Please wait for CEO approval.' });
-            return res.status(401).json({ error: 'Your email is not authorized. Contact CEO or apply for admin access.' });
+            console.log('⚠️ Admin not found in admins collection, checking applications...');
+            const app = await AdminApplication.findOne({ email: adminEmail, status: 'approved' });
+            
+            if (app) {
+                console.log('✅ Found approved application, creating admin account...');
+                // Auto-create admin from approved application
+                admin = await Admin.findOneAndUpdate(
+                    { email: adminEmail },
+                    {
+                        firstName: app.firstName,
+                        surname: app.surname,
+                        email: adminEmail,
+                        phone: app.phone || '',
+                        profilePicture: app.profilePicture || '',
+                        role: 'admin',
+                        status: 'approved',
+                        approvedAt: app.reviewedAt || new Date()
+                    },
+                    { upsert: true, new: true }
+                );
+                console.log('✅ Admin account created from application');
+            }
+        }
+        
+        if (!admin) {
+            console.log('❌ No approved admin or application found for:', adminEmail);
+            return res.status(401).json({ error: 'Email not authorized. Your application may not be approved yet.' });
         }
         
         // Update last login
         admin.lastLogin = new Date();
         await admin.save();
         
-        console.log(`✅ Admin logged in: ${admin.email}`);
+        console.log('✅ Admin logged in successfully:', admin.email);
         
-        res.json({ 
-            success: true, 
+        res.json({
+            success: true,
             message: 'Login successful',
             admin: {
                 id: admin._id,
@@ -73,9 +112,10 @@ router.post('/admin-login', async (req, res) => {
                 totalContributions: admin.totalContributions || 0
             }
         });
-    } catch (error) { 
-        console.error('Admin login error:', error);
-        res.status(500).json({ error: 'Login failed. Please try again.' }); 
+        
+    } catch (error) {
+        console.error('❌ Admin login error:', error);
+        res.status(500).json({ error: 'Login failed. Please try again.' });
     }
 });
 
@@ -105,7 +145,7 @@ router.post('/apply', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Get quiz questions
+// Quiz questions
 router.get('/quiz-questions', (req, res) => {
     res.json({ success: true, questions: TECH_QUIZ.map(q => ({ text: q.text, options: q.options })) });
 });
@@ -128,64 +168,48 @@ router.get('/applications', ceoAuth, async (req, res) => {
 });
 
 router.get('/applications/:id', ceoAuth, async (req, res) => {
-    try {
-        const application = await AdminApplication.findById(req.params.id);
-        if (!application) return res.status(404).json({ error: 'Not found' });
-        res.json({ success: true, application });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    try { res.json({ success: true, application: await AdminApplication.findById(req.params.id) || null }); } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.put('/applications/:id', ceoAuth, async (req, res) => {
     try {
         const { status, role, notes } = req.body;
         if (!status || !['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'Status must be approved or rejected' });
-        const application = await AdminApplication.findById(req.params.id);
-        if (!application) return res.status(404).json({ error: 'Not found' });
-        application.status = status; application.reviewedAt = new Date(); application.notes = notes || '';
+        const app = await AdminApplication.findById(req.params.id);
+        if (!app) return res.status(404).json({ error: 'Not found' });
+        app.status = status; app.reviewedAt = new Date(); app.notes = notes || '';
         if (status === 'approved') {
-            await Admin.findOneAndUpdate({ email: application.email }, { firstName: application.firstName, surname: application.surname, email: application.email, phone: application.phone, profilePicture: application.profilePicture, role: role || 'admin', status: 'approved', approvedAt: new Date() }, { upsert: true, new: true });
+            await Admin.findOneAndUpdate(
+                { email: app.email },
+                { firstName: app.firstName, surname: app.surname, email: app.email, phone: app.phone, profilePicture: app.profilePicture, role: role || 'admin', status: 'approved', approvedAt: new Date() },
+                { upsert: true, new: true }
+            );
         }
-        await application.save();
-        res.json({ success: true, application, message: status === 'approved' ? '✅ Approved!' : '❌ Rejected.' });
+        await app.save();
+        res.json({ success: true, application: app, message: status === 'approved' ? '✅ Approved! Admin can now login.' : '❌ Rejected.' });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== CEO: MANAGE ADMINS ====================
+// ==================== CEO: ADMINS ====================
 router.get('/admins', ceoAuth, async (req, res) => {
     try { res.json({ success: true, admins: await Admin.find({ status: 'approved' }).sort({ approvedAt: -1 }) }); } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 router.delete('/admins/:id', ceoAuth, async (req, res) => {
-    try {
-        const admin = await Admin.findByIdAndUpdate(req.params.id, { status: 'removed' }, { new: true });
-        if (!admin) return res.status(404).json({ error: 'Admin not found' });
-        res.json({ success: true, message: `${admin.firstName} ${admin.surname} removed` });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.put('/admins/:id', ceoAuth, async (req, res) => {
-    try { res.json({ success: true, admin: await Admin.findByIdAndUpdate(req.params.id, { role: req.body.role, notes: req.body.notes }, { new: true }) }); } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/admin-contributions/:adminId', ceoAuth, async (req, res) => {
-    try {
-        const admin = await Admin.findById(req.params.adminId);
-        if (!admin) return res.status(404).json({ error: 'Admin not found' });
-        const Question = require('../models/Question'); const CourseMaterial = require('../models/CourseMaterial');
-        res.json({ success: true, admin: { name: `${admin.firstName} ${admin.surname}`, email: admin.email, role: admin.role }, contributions: { questions: await Question.countDocuments({ createdBy: admin._id }), materials: await CourseMaterial.countDocuments({ uploadedBy: admin._id }) } });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    try { res.json({ success: true, message: 'Admin removed', admin: await Admin.findByIdAndUpdate(req.params.id, { status: 'removed' }, { new: true }) }); } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 // ==================== CEO: APP ANALYSIS ====================
 router.get('/app-analysis', ceoAuth, async (req, res) => {
     try {
-        const totalUsers = await User.countDocuments(); const totalAdmins = await Admin.countDocuments({ status: 'approved' });
-        const totalQuestions = await require('../models/Question').countDocuments(); const totalCourses = await require('../models/Course').countDocuments();
-        const totalMaterials = await require('../models/CourseMaterial').countDocuments();
-        const activeUsers = await User.countDocuments({ lastLogin: { $gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } });
-        const usersByFaculty = await User.aggregate([{ $group: { _id: '$faculty', count: { $sum: 1 } } }, { $sort: { count: -1 } }]);
+        const [totalUsers, totalAdmins, totalQuestions, totalCourses, totalMaterials] = await Promise.all([
+            User.countDocuments(), Admin.countDocuments({ status: 'approved' }),
+            require('../models/Question').countDocuments(), require('../models/Course').countDocuments(),
+            require('../models/CourseMaterial').countDocuments()
+        ]);
+        const activeUsers = await User.countDocuments({ lastLogin: { $gte: new Date(Date.now() - 7*24*60*60*1000) } });
         const topUsers = await User.find().select('fullName username faculty level examsTaken currentStreak').sort({ examsTaken: -1 }).limit(20);
-        res.json({ success: true, overview: { totalUsers, totalAdmins, totalQuestions, totalCourses, totalMaterials, activeUsers }, usersByFaculty, topUsers });
+        res.json({ success: true, overview: { totalUsers, totalAdmins, totalQuestions, totalCourses, totalMaterials, activeUsers }, topUsers });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
