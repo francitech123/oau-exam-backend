@@ -52,6 +52,7 @@ router.get('/verify', verifyAccess, (req, res) => {
 });
 
 // Separate CEO verification
+// CEO verify
 router.post('/verify-ceo', async (req, res) => {
     try {
         const { password } = req.body;
@@ -63,5 +64,3 @@ router.post('/verify-ceo', async (req, res) => {
         }
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
-
-module.exports = router;
