@@ -20,7 +20,7 @@ const TECH_QUIZ = [
 ];
 
 // ==================== CEO VERIFY ====================
-router.use('/verify-ceo', async (req, res) => {
+router.post('/verify-ceo', async (req, res) => {
     try {
         const { password } = req.body;
         if (!password) return res.status(400).json({ error: 'Password is required' });
