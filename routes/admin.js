@@ -119,36 +119,43 @@ router.get('/materials', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== AUTH MIDDLEWARE (ADMIN OR USER JWT) ====================
+// ==================== AUTH MIDDLEWARE (CEO, ADMIN, OR USER JWT) ====================
 const adminOrUserAuth = async (req, res, next) => {
     const adminToken = req.headers['x-admin-token'];
     const adminEmail = req.headers['x-admin-email'];
+    const ceoPassword = req.headers['x-ceo-password'];
+    
+    // If CEO password header present, verify CEO
+    if (ceoPassword) {
+        if (ceoPassword === process.env.CEO_PASSWORD) {
+            req.user = { _id: 'ceo', fullName: 'FrancisTech', isAdmin: true, isCEO: true };
+            req.isAdmin = true;
+            req.isCEO = true;
+            return next();
+        }
+        return res.status(401).json({ error: 'Invalid CEO credentials' });
+    }
     
     // If admin headers present, verify admin
     if (adminToken && adminEmail) {
         if (adminToken === process.env.ADMIN_PASSWORD) {
-            const Admin = require('../models/Admin');
-            const admin = await Admin.findOne({ email: adminEmail.toLowerCase(), status: 'approved' });
-            if (admin) {
-                req.user = { _id: admin._id, fullName: `${admin.firstName} ${admin.surname}`, isAdmin: true };
-                req.isAdmin = true;
-                return next();
-            }
+            try {
+                const Admin = require('../models/Admin');
+                const admin = await Admin.findOne({ email: adminEmail.toLowerCase(), status: 'approved' });
+                if (admin) {
+                    req.user = { _id: admin._id, fullName: `${admin.firstName} ${admin.surname}`, isAdmin: true };
+                    req.isAdmin = true;
+                    return next();
+                }
+            } catch(e) { /* fall through to error */ }
         }
         return res.status(401).json({ error: 'Invalid admin credentials' });
-    }
-    
-    // If CEO password
-    if (adminToken === process.env.CEO_PASSWORD) {
-        req.user = { _id: 'ceo', fullName: 'FrancisTech', isAdmin: true, isCEO: true };
-        req.isAdmin = true;
-        return next();
     }
     
     // Otherwise use normal JWT protect
     protect(req, res, next);
 };
-
+    
 router.use(adminOrUserAuth);
 
 // ==================== QUESTION MANAGEMENT ====================
