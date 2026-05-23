@@ -384,11 +384,6 @@ router.put('/users/:id/toggle-admin', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-const express = require('express');
-const router = express.Router();
-const Notification = require('../models/Notification');
-const { protect } = require('../middleware/auth');
-
 // Get notifications - FIXED: No duplicates
 router.get('/', protect, async (req, res) => {
     try {
