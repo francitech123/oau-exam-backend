@@ -258,6 +258,7 @@ const ceoAuth = (req, res, next) => {
     if (ceoPassword !== process.env.CEO_PASSWORD) return res.status(401).json({ error: 'Invalid CEO password' });
     next();
 };
+}
 
 // ==================== CEO: MANAGE APPLICATIONS ====================
 
@@ -279,6 +280,7 @@ router.get('/applications', ceoAuth, async (req, res) => {
         res.status(500).json({ error: 'Failed to load applications' });
     }
 });
+
 
 // Get single application with full details
 router.get('/applications/:id', ceoAuth, async (req, res) => {
