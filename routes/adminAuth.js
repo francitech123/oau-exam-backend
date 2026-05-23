@@ -33,7 +33,7 @@ router.post('/verify-ceo', async (req, res) => {
         }
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
-}
+
 
 // ==================== ADMIN LOGIN (FIXED - AUTO-CREATES FROM APPLICATION) ====================
 router.post('/admin-login', async (req, res) => {
@@ -256,9 +256,6 @@ const ceoAuth = (req, res, next) => {
     const ceoPassword = req.headers['x-ceo-password'];
     if (!ceoPassword) return res.status(401).json({ error: 'CEO password required' });
     if (ceoPassword !== process.env.CEO_PASSWORD) return res.status(401).json({ error: 'Invalid CEO password' });
-    next();
-};
-    
     next();
 };
 
