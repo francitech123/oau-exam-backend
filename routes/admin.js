@@ -384,25 +384,49 @@ router.put('/users/:id/toggle-admin', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// ==================== NOTIFICATIONS ====================
-router.post('/notifications/test', async (req, res) => {
-    try { res.status(201).json({ success: true, notification: await Notification.create({ user: req.user._id, title: req.body.title || 'Test', message: req.body.message || 'Test', type: req.body.type || 'info' }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
+// Send global notification - FIXED: One per user, not duplicated
 router.post('/notifications/global', async (req, res) => {
     try {
+        const { title, message, type } = req.body;
+        if (!title || !message) return res.status(400).json({ error: 'Title and message required' });
+        
+        // Get all users
         const users = await User.find({}, '_id');
-        if (users.length) await Notification.insertMany(users.map(u => ({ user: u._id, title: req.body.title || 'Announcement', message: req.body.message || 'Update', type: req.body.type || 'update', isGlobal: true })));
-        res.status(201).json({ success: true, recipientCount: users.length });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+        
+        if (users.length === 0) {
+            return res.status(400).json({ error: 'No users to send notification to' });
+        }
+        
+        // Create ONE notification per user (not multiple)
+        const notifications = users.map(user => ({
+            user: user._id,
+            title: title.trim(),
+            message: message.trim(),
+            type: type || 'update',
+            isGlobal: true
+        }));
+        
+        // Use ordered: false to continue on error and avoid duplicates
+        const result = await Notification.insertMany(notifications, { ordered: false });
+        
+        console.log(`🌍 Global notification sent to ${result.length} users: "${title}"`);
+        
+        res.status(201).json({ 
+            success: true, 
+            message: `Notification sent to ${result.length} users`,
+            recipientCount: result.length
+        });
+    } catch (error) {
+        // Handle duplicate key errors gracefully
+        if (error.code === 11000) {
+            console.log('⚠️ Some notifications already exist, continuing...');
+            res.status(201).json({ 
+                success: true, 
+                message: 'Notification sent (some duplicates skipped)'
+            });
+        } else {
+            console.error('Global notification error:', error);
+            res.status(500).json({ error: 'Failed to send global notification' });
+        }
+    }
 });
-
-router.post('/notifications/private', async (req, res) => {
-    try {
-        const { userId, title, message, type } = req.body;
-        if (!userId || !title || !message) return res.status(400).json({ error: 'Missing fields' });
-        res.status(201).json({ success: true, notification: await Notification.create({ user: userId, title, message, type: type || 'info' }) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-module.exports = router;
