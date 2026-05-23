@@ -1,9 +1,9 @@
 const mongoose = require('mongoose');
 
 const questionSchema = new mongoose.Schema({
-    courseCode: { type: String, required: true, uppercase: true, index: true },
+    courseCode: { type: String, required: true, uppercase: true, lowercase: true, index: true },
     courseName: { type: String, default: '' },
-    mode: { type: String, required: true, enum: ['exam', 'test', 'practice'], index: true },
+    mode: { type: String, required: true, enum: ['exam', 'test',], index: true },
     text: { type: String, required: true },
     options: [{ type: String, required: true }],
     correctOption: { type: Number, required: true, min: 0, max: 3 },
