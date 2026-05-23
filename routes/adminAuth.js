@@ -33,6 +33,7 @@ router.post('/verify-ceo', async (req, res) => {
         }
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
+}
 
 // ==================== ADMIN LOGIN (FIXED - AUTO-CREATES FROM APPLICATION) ====================
 router.post('/admin-login', async (req, res) => {
