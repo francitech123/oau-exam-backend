@@ -258,7 +258,7 @@ const ceoAuth = (req, res, next) => {
     if (ceoPassword !== process.env.CEO_PASSWORD) return res.status(401).json({ error: 'Invalid CEO password' });
     next();
 };
-}
+
 
 // ==================== CEO: MANAGE APPLICATIONS ====================
 
