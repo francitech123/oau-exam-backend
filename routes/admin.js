@@ -384,49 +384,79 @@ router.put('/users/:id/toggle-admin', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// Send global notification - FIXED: One per user, not duplicated
-router.post('/notifications/global', async (req, res) => {
+const express = require('express');
+const router = express.Router();
+const Notification = require('../models/Notification');
+const { protect } = require('../middleware/auth');
+
+// Get notifications - FIXED: No duplicates
+router.get('/', protect, async (req, res) => {
     try {
-        const { title, message, type } = req.body;
-        if (!title || !message) return res.status(400).json({ error: 'Title and message required' });
+        const { search, filter } = req.query;
+        const query = { user: req.user._id };
         
-        // Get all users
-        const users = await User.find({}, '_id');
-        
-        if (users.length === 0) {
-            return res.status(400).json({ error: 'No users to send notification to' });
+        if (search && search.trim()) {
+            const regex = new RegExp(search.trim(), 'i');
+            query.$or = [{ title: regex }, { message: regex }];
         }
+        if (filter === 'unread') query.isRead = false;
+        else if (filter === 'read') query.isRead = true;
         
-        // Create ONE notification per user (not multiple)
-        const notifications = users.map(user => ({
-            user: user._id,
-            title: title.trim(),
-            message: message.trim(),
-            type: type || 'update',
-            isGlobal: true
-        }));
+        const notifications = await Notification.find(query).sort({ createdAt: -1 }).limit(50);
+        const unreadCount = await Notification.countDocuments({ user: req.user._id, isRead: false });
         
-        // Use ordered: false to continue on error and avoid duplicates
-        const result = await Notification.insertMany(notifications, { ordered: false });
-        
-        console.log(`🌍 Global notification sent to ${result.length} users: "${title}"`);
-        
-        res.status(201).json({ 
-            success: true, 
-            message: `Notification sent to ${result.length} users`,
-            recipientCount: result.length
-        });
+        res.json({ success: true, notifications, unreadCount });
     } catch (error) {
-        // Handle duplicate key errors gracefully
-        if (error.code === 11000) {
-            console.log('⚠️ Some notifications already exist, continuing...');
-            res.status(201).json({ 
-                success: true, 
-                message: 'Notification sent (some duplicates skipped)'
-            });
-        } else {
-            console.error('Global notification error:', error);
-            res.status(500).json({ error: 'Failed to send global notification' });
-        }
+        res.status(500).json({ error: 'Failed to load notifications' });
     }
 });
+
+// Mark single as read
+router.put('/:id/read', protect, async (req, res) => {
+    try {
+        const notification = await Notification.findOneAndUpdate(
+            { _id: req.params.id, user: req.user._id },
+            { isRead: true },
+            { new: true }
+        );
+        if (!notification) return res.status(404).json({ error: 'Not found' });
+        res.json({ success: true, notification });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed' });
+    }
+});
+
+// Mark all as read
+router.put('/mark-all-read', protect, async (req, res) => {
+    try {
+        const result = await Notification.updateMany(
+            { user: req.user._id, isRead: false },
+            { isRead: true }
+        );
+        res.json({ success: true, count: result.modifiedCount });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed' });
+    }
+});
+
+// Delete single
+router.delete('/:id', protect, async (req, res) => {
+    try {
+        await Notification.findOneAndDelete({ _id: req.params.id, user: req.user._id });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed' });
+    }
+});
+
+// Clear all
+router.delete('/clear-all', protect, async (req, res) => {
+    try {
+        const result = await Notification.deleteMany({ user: req.user._id });
+        res.json({ success: true, count: result.deletedCount });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed' });
+    }
+});
+
+module.exports = router;
