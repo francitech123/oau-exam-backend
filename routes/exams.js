@@ -89,11 +89,11 @@ router.post('/session/submit', protect, async (req, res) => {
             });
         }
         
-        // 10 exams achievement
-        if (user.examsTaken >= 10 && !user.achievements.find(a => a.title === 'Dedicated')) {
+        // 5 exams achievement
+        if (user.examsTaken >= 5 && !user.achievements.find(a => a.title === 'Dedicated')) {
             user.achievements.push({
                 title: 'Dedicated',
-                description: 'Completed 10 exams!',
+                description: 'Completed 5 exams!',
                 icon: '🏆',
                 dateEarned: new Date()
             });
