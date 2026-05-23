@@ -253,19 +253,10 @@ router.get('/application-status/:email', async (req, res) => {
 // ==================== CEO MIDDLEWARE ====================
 const ceoAuth = (req, res, next) => {
     const ceoPassword = req.headers['x-ceo-password'];
-    const CEO_PASSWORD = process.env.CEO_PASSWORD;
-    
-    if (!ceoPassword) {
-        return res.status(401).json({ error: 'CEO password required' });
-    }
-    
-    if (!CEO_PASSWORD) {
-        return res.status(500).json({ error: 'CEO password not configured on server' });
-    }
-    
-    if (ceoPassword !== CEO_PASSWORD) {
-        return res.status(401).json({ error: 'Invalid CEO password' });
-    }
+    if (!ceoPassword) return res.status(401).json({ error: 'CEO password required' });
+    if (ceoPassword !== process.env.CEO_PASSWORD) return res.status(401).json({ error: 'Invalid CEO password' });
+    next();
+};
     
     next();
 };
