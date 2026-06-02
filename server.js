@@ -20,7 +20,6 @@ const adminAuthRoutes = require('./routes/adminAuth');
 const chatRoutes = require('./routes/chat');
 const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
-app.use('/api/payment', paymentRoutes);
 
 const app = express();
 
@@ -33,10 +32,10 @@ app.use(helmet({
         directives: {
             defaultSrc: ["'self'"],
             styleSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com", "https://fonts.googleapis.com"],
-            scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com", "https://cdn.jsdelivr.net"],
+            scriptSrc: ["'self'", "'unsafe-inline'", "https://cdnjs.cloudflare.com", "https://cdn.jsdelivr.net", "https://js.paystack.co"],
             fontSrc: ["'self'", "https://cdnjs.cloudflare.com", "https://fonts.gstatic.com"],
             imgSrc: ["'self'", "data:", "https:", "blob:"],
-            frameSrc: ["'self'", "https://chat.openai.com", "https://claude.ai"],
+            frameSrc: ["'self'", "https://chat.openai.com", "https://claude.ai", "https://checkout.paystack.com"],
             connectSrc: ["'self'", "https://api.paystack.co"]
         }
     },
@@ -77,6 +76,7 @@ app.use('/api/scores', scoresRoutes);
 app.use('/api/admin-auth', adminAuthRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/admin-pages', adminPagesRoutes);
+app.use('/api/payment', paymentRoutes);
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
