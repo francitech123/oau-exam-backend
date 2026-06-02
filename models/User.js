@@ -72,9 +72,10 @@ const userSchema = new mongoose.Schema({
     },
     
     // Premium plan fields
-    plan: { type: String, enum: ['free', 'semester', 'full_session'], default: 'free' },
+    plan: { type: String, enum: ['free', 'semester', 'full_session', 'none'], default: 'free' },
     planType: { type: String, enum: ['free', 'premium', 'trial', 'semester', 'full_session'], default: 'free' },
     planExpiresAt: { type: Date },
+    planExpiry: { type: Date },
     premiumExpiresAt: { type: Date },
     isPremium: { type: Boolean, default: false },
     couponUsed: { type: String, default: '' },
@@ -88,6 +89,15 @@ const userSchema = new mongoose.Schema({
         amount: Number,
         date: { type: Date, default: Date.now },
         status: { type: String, enum: ['success', 'failed', 'refunded'], default: 'success' }
+    }],
+    
+    // Additional payments array for compatibility
+    payments: [{
+        amount: Number,
+        plan: String,
+        reference: String,
+        status: String,
+        date: { type: Date, default: Date.now }
     }],
     
     createdAt: { type: Date, default: Date.now }
@@ -114,6 +124,9 @@ userSchema.virtual('isActivePremium').get(function() {
         return false;
     }
     if (this.planExpiresAt && new Date() > this.planExpiresAt) {
+        return false;
+    }
+    if (this.planExpiry && new Date() > this.planExpiry) {
         return false;
     }
     return true;
