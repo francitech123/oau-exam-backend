@@ -70,6 +70,11 @@ const userSchema = new mongoose.Schema({
         amount: Number,
         initiatedAt: Date
     },
+    // Add this field to your user schema
+plan: { type: String, enum: ['free', 'semester', 'full_session'], default: 'free' },
+planExpiresAt: { type: Date },
+isPremium: { type: Boolean, default: false },
+couponUsed: { type: String, default: '' }
     paymentHistory: [{
         reference: String,
         plan: String,
