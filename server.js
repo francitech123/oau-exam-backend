@@ -22,11 +22,6 @@ const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
 const accessRoutes = require('./routes/access');
 const couponRoutes = require('./routes/coupons');
-const materialRoutes = require('./routes/materials');    // Added missing
-const questionRoutes = require('./routes/questions');    // Added missing
-const streakRoutes = require('./routes/streaks');        // Added missing
-const achievementRoutes = require('./routes/achievements'); // Added missing
-const studyGoalRoutes = require('./routes/studyGoals');  // Added missing
 
 const app = express();
 
@@ -117,7 +112,6 @@ app.get('/api/health', (req, res) => {
             payment: '/api/payment',
             access: '/api/access',
             coupons: '/api/coupons',
-            courses: '/api/courses',
             materials: '/api/materials',
             questions: '/api/questions',
             streaks: '/api/streaks',
