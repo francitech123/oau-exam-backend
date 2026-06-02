@@ -27,12 +27,12 @@ const userSchema = new mongoose.Schema({
     securityQuestion: { type: String, default: '' },
     securityAnswer: { type: String, default: '' },
     studyGoals: {
-    dailyQuestions: { type: Number, default: 0 },
-    weeklyExams: { type: Number, default: 0 },
-    targetScore: { type: Number, default: 70 }
-},
+        dailyQuestions: { type: Number, default: 0 },
+        weeklyExams: { type: Number, default: 0 },
+        targetScore: { type: Number, default: 70 }
+    },
     scores: [{
-        course: { type: String, },
+        course: { type: String },
         courseCode: { type: String },
         score: { type: Number },
         percentage: { type: Number },
@@ -55,31 +55,32 @@ const userSchema = new mongoose.Schema({
         studyReminderTime: { type: String, default: '' }
     },
     averageScore: { type: Number, default: 0 },
+    
+    // ==================== PAYMENT FIELDS ====================
+    paymentStatus: { type: String, enum: ['inactive', 'active', 'expired'], default: 'inactive' },
+    paymentPlan: { type: String, enum: ['semester', 'full_session', 'free'], default: 'free' },
+    paymentReference: { type: String, default: '' },
+    paymentAmount: { type: Number, default: 0 },
+    paymentDate: { type: Date },
+    paymentExpiry: { type: Date },
+    paymentMethod: { type: String, default: '' },
+    pendingPayment: {
+        reference: String,
+        plan: String,
+        amount: Number,
+        initiatedAt: Date
+    },
+    paymentHistory: [{
+        reference: String,
+        plan: String,
+        amount: Number,
+        date: { type: Date, default: Date.now },
+        status: { type: String, enum: ['success', 'failed', 'refunded'], default: 'success' }
+    }],
+    
     createdAt: { type: Date, default: Date.now }
 });
 
-// Payment fields
-paymentStatus: { type: String, enum: ['inactive', 'active', 'expired'], default: 'inactive' },
-paymentPlan: { type: String, enum: ['semester', 'full_session', 'free'], default: 'free' },
-paymentReference: { type: String, default: '' },
-paymentAmount: { type: Number, default: 0 },
-paymentDate: { type: Date },
-paymentExpiry: { type: Date },
-paymentMethod: { type: String, default: '' },
-pendingPayment: {
-    reference: String,
-    plan: String,
-    amount: Number,
-    initiatedAt: Date
-},
-paymentHistory: [{
-    reference: String,
-    plan: String,
-    amount: Number,
-    date: { type: Date, default: Date.now },
-    status: { type: String, enum: ['success', 'failed', 'refunded'], default: 'success' }
-}],
-    
 // Hash password before saving
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) return next();
