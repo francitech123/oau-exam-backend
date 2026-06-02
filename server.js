@@ -88,7 +88,6 @@ app.use('/api/admin-pages', adminPagesRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/coupons', couponRoutes);
-app.use('/api/courses', courseRoutes);           // Added missing
 app.use('/api/materials', materialRoutes);       // Added missing
 app.use('/api/questions', questionRoutes);       // Added missing
 app.use('/api/streaks', streakRoutes);           // Added missing
