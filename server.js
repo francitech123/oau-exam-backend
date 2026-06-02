@@ -22,7 +22,12 @@ const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
 const accessRoutes = require('./routes/access');
 const couponRoutes = require('./routes/coupons');
-
+const courseRoutes = require('./routes/courses');        // Added missing
+const materialRoutes = require('./routes/materials');    // Added missing
+const questionRoutes = require('./routes/questions');    // Added missing
+const streakRoutes = require('./routes/streaks');        // Added missing
+const achievementRoutes = require('./routes/achievements'); // Added missing
+const studyGoalRoutes = require('./routes/studyGoals');  // Added missing
 
 const app = express();
 
@@ -52,7 +57,8 @@ app.use(cors({
         'https://oau-exam-plug.vercel.app',
         'http://localhost:5500',
         'http://127.0.0.1:5500',
-        'http://localhost:3000'
+        'http://localhost:3000',
+        'http://localhost:5000'
     ],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
@@ -82,6 +88,12 @@ app.use('/api/admin-pages', adminPagesRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/coupons', couponRoutes);
+app.use('/api/courses', courseRoutes);           // Added missing
+app.use('/api/materials', materialRoutes);       // Added missing
+app.use('/api/questions', questionRoutes);       // Added missing
+app.use('/api/streaks', streakRoutes);           // Added missing
+app.use('/api/achievements', achievementRoutes); // Added missing
+app.use('/api/study-goals', studyGoalRoutes);    // Added missing
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
@@ -89,65 +101,130 @@ app.get('/api/health', (req, res) => {
         status: 'OK',
         timestamp: new Date().toISOString(),
         database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-        version: '2.0.0'
+        version: '2.0.0',
+        routes: {
+            auth: '/api/auth',
+            exams: '/api/exams',
+            tests: '/api/tests',
+            users: '/api/users',
+            ai: '/api/ai',
+            notifications: '/api/notifications',
+            leaderboard: '/api/leaderboard',
+            comments: '/api/comments',
+            admin: '/api/admin',
+            scores: '/api/scores',
+            adminAuth: '/api/admin-auth',
+            chat: '/api/chat',
+            adminPages: '/api/admin-pages',
+            payment: '/api/payment',
+            access: '/api/access',
+            coupons: '/api/coupons',
+            courses: '/api/courses',
+            materials: '/api/materials',
+            questions: '/api/questions',
+            streaks: '/api/streaks',
+            achievements: '/api/achievements',
+            studyGoals: '/api/study-goals'
+        }
     });
 });
 
 // ==================== ROOT ====================
 app.get('/', (req, res) => {
-    res.json({ name: 'OAU Exam CBT Practice API', version: '2.0.0' });
+    res.json({ 
+        name: 'OAU Exam CBT Practice API', 
+        version: '2.0.0',
+        status: 'running',
+        endpoints: '/api/health for status'
+    });
 });
 
 // ==================== 404 ====================
 app.use('*', (req, res) => {
-    res.status(404).json({ error: 'Route not found' });
+    res.status(404).json({ error: 'Route not found', path: req.originalUrl });
 });
 
 // ==================== ERROR HANDLER ====================
 app.use((err, req, res, next) => {
     console.error('Server Error:', err.message);
-    res.status(500).json({ error: 'Internal Server Error' });
+    console.error('Stack:', err.stack);
+    res.status(500).json({ error: 'Internal Server Error', message: err.message });
 });
 
 // ==================== DATABASE ====================
 const connectDB = async () => {
     try {
+        if (!process.env.MONGODB_URI) {
+            throw new Error('MONGODB_URI is not defined in environment variables');
+        }
+        
         await mongoose.connect(process.env.MONGODB_URI, {
             maxPoolSize: 10,
             serverSelectionTimeoutMS: 5000,
-            socketTimeoutMS: 45000
+            socketTimeoutMS: 45000,
+            family: 4 // Use IPv4, skip trying IPv6
         });
-        console.log('✅ MongoDB connected');
+        console.log('✅ MongoDB connected successfully');
+        
+        mongoose.connection.on('error', (err) => {
+            console.error('❌ MongoDB connection error:', err.message);
+        });
+        
+        mongoose.connection.on('disconnected', () => {
+            console.log('⚠️ MongoDB disconnected');
+        });
+        
     } catch (error) {
-        console.error('❌ MongoDB error:', error.message);
-        process.exit(1);
+        console.error('❌ MongoDB connection failed:', error.message);
+        console.log('Retrying in 5 seconds...');
+        setTimeout(connectDB, 5000);
     }
 };
 
 // ==================== START ====================
 const PORT = process.env.PORT || 5000;
 
-connectDB().then(() => {
+const startServer = async () => {
+    await connectDB();
+    
     app.listen(PORT, () => {
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
         console.log('🚀 OAU Exam CBT Practice API v2.0');
-        console.log('📡 Port:', PORT);
-        console.log('🔗 Health: /api/health');
+        console.log(`📡 Port: ${PORT}`);
+        console.log(`🔗 Health: http://localhost:${PORT}/api/health`);
+        console.log(`🌍 Environment: ${process.env.NODE_ENV || 'development'}`);
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
     });
-});
+};
+
+startServer();
 
 // ==================== SHUTDOWN ====================
-process.on('SIGTERM', async () => {
-    console.log('Closing...');
-    await mongoose.connection.close();
-    process.exit(0);
+const gracefulShutdown = async (signal) => {
+    console.log(`\n⚠️ Received ${signal}, closing gracefully...`);
+    
+    try {
+        await mongoose.connection.close();
+        console.log('✅ MongoDB connection closed');
+        process.exit(0);
+    } catch (error) {
+        console.error('❌ Error during shutdown:', error.message);
+        process.exit(1);
+    }
+};
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+// Handle uncaught exceptions
+process.on('uncaughtException', (error) => {
+    console.error('❌ Uncaught Exception:', error);
+    gracefulShutdown('uncaughtException');
 });
 
-process.on('SIGINT', async () => {
-    console.log('Closing...');
-    await mongoose.connection.close();
-    process.exit(0);
+// Handle unhandled promise rejections
+process.on('unhandledRejection', (reason, promise) => {
+    console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
 module.exports = app;
