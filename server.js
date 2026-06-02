@@ -22,7 +22,6 @@ const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
 const accessRoutes = require('./routes/access');
 const couponRoutes = require('./routes/coupons');
-const courseRoutes = require('./routes/courses');        // Added missing
 const materialRoutes = require('./routes/materials');    // Added missing
 const questionRoutes = require('./routes/questions');    // Added missing
 const streakRoutes = require('./routes/streaks');        // Added missing
