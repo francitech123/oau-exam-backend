@@ -213,7 +213,9 @@ router.post('/register', async (req, res) => {
                 paymentPlan: user.paymentPlan,
                 paymentExpiry: user.paymentExpiry,
                 isPremium: user.isPremium,
-                planType: user.planType
+                planType: user.planType,
+                plan: user.plan,
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt
             }
         });
 
@@ -307,6 +309,8 @@ router.post('/login', async (req, res) => {
                 paymentExpiry: user.paymentExpiry || null,
                 isPremium: user.isPremium || false,
                 planType: user.planType || 'free',
+                plan: user.plan || 'free',
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
                 freeCoursesTaken: user.freeCoursesTaken || []
             }
         });
@@ -343,6 +347,13 @@ router.get('/me', protect, async (req, res) => {
             averageScore = Math.round(sum / user.scores.length);
         }
 
+        // Determine plan expiry
+        const planExpiry = user.planExpiresAt || user.premiumExpiresAt || null;
+        
+        // Determine if user has active premium
+        const hasActivePremium = (user.isPremium || user.plan === 'semester' || user.plan === 'full_session') && 
+                                 planExpiry && new Date() < new Date(planExpiry);
+
         res.json({
             success: true,
             user: {
@@ -375,8 +386,10 @@ router.get('/me', protect, async (req, res) => {
                 paymentPlan: user.paymentPlan || 'free',
                 paymentExpiry: user.paymentExpiry || null,
                 paymentAmount: user.paymentAmount || 0,
-                isPremium: user.isPremium || false,
+                isPremium: hasActivePremium,
                 planType: user.planType || 'free',
+                plan: user.plan || 'free',
+                planExpiry: planExpiry,
                 freeCoursesTaken: user.freeCoursesTaken || []
             }
         });
