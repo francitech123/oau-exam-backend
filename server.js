@@ -20,6 +20,8 @@ const adminAuthRoutes = require('./routes/adminAuth');
 const chatRoutes = require('./routes/chat');
 const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
+const accessRoutes = require('./routes/access');
+
 
 const app = express();
 
@@ -77,7 +79,7 @@ app.use('/api/admin-auth', adminAuthRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/admin-pages', adminPagesRoutes);
 app.use('/api/payment', paymentRoutes);
-
+app.use('/api/access', accessRoutes);
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
     res.json({
