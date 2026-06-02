@@ -77,3 +77,48 @@ router.post('/use', async (req, res) => {
 });
 
 module.exports = router;
+// Admin: Get coupon stats
+router.get('/admin-stats', async (req, res) => {
+    try {
+        const ceoPassword = req.headers['x-ceo-password'];
+        if (ceoPassword !== process.env.CEO_PASSWORD) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+        
+        const coupon = await Coupon.findOne({ code: 'OAUFREE2026' });
+        if (!coupon) {
+            return res.json({ code: 'OAUFREE2026', used: 0, max: 2000, remaining: 2000 });
+        }
+        
+        res.json({
+            code: coupon.code,
+            used: coupon.usedCount,
+            max: coupon.maxUses,
+            remaining: coupon.maxUses - coupon.usedCount,
+            isActive: coupon.isActive
+        });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// Admin: Reset or update coupon
+router.put('/admin-update', async (req, res) => {
+    try {
+        const ceoPassword = req.headers['x-ceo-password'];
+        if (ceoPassword !== process.env.CEO_PASSWORD) {
+            return res.status(401).json({ error: 'Unauthorized' });
+        }
+        
+        const { maxUses, isActive, code } = req.body;
+        const coupon = await Coupon.findOneAndUpdate(
+            { code: 'OAUFREE2026' },
+            { 
+                maxUses: maxUses || 2000, 
+                isActive: isActive !== undefined ? isActive : true,
+                code: code || 'OAUFREE2026'
+            },
+            { upsert: true, new: true }
+        );
+        
+        res.json({ success: true, coupon });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
