@@ -77,7 +77,6 @@ router.get('/available-levels', async (req, res) => {
 // ==================== FIXED: Get questions for a course ====================
 router.get('/questions/:courseCode/:mode', async (req, res) => {
     try {
-        // DECODE URL-encoded course code (CHM%20102 → CHM 102)
         const decodedCode = decodeURIComponent(req.params.courseCode).toUpperCase();
         const { mode } = req.params;
         
@@ -213,6 +212,53 @@ const adminOrUserAuth = async (req, res, next) => {
 };
 
 router.use(adminOrUserAuth);
+
+// ==================== PAYMENT CHECK MIDDLEWARE ====================
+const checkPayment = async (req, res, next) => {
+    // Skip for admin/CEO
+    if (req.isAdmin || req.isCEO) return next();
+    
+    try {
+        const user = await User.findById(req.user._id);
+        if (!user || user.paymentStatus !== 'active' || (user.paymentExpiry && new Date() > user.paymentExpiry)) {
+            return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
+        }
+        next();
+    } catch (error) {
+        return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
+    }
+};
+
+// ==================== CHECK USER PLAN STATUS (PUBLIC) ====================
+router.get('/user-plan', async (req, res) => {
+    try {
+        const token = req.headers.authorization?.replace('Bearer ', '');
+        if (!token) return res.json({ plan: 'free', isPremium: false });
+        
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const user = await User.findById(decoded.id).select('plan isPremium planExpiresAt premiumExpiresAt couponUsed freeCoursesTaken');
+        
+        if (!user) return res.json({ plan: 'free', isPremium: false });
+        
+        const isPremiumActive = (user.isPremium && user.premiumExpiresAt && new Date() < user.premiumExpiresAt) ||
+                                (user.plan !== 'free' && user.planExpiresAt && new Date() < user.planExpiresAt);
+        
+        res.json({
+            plan: user.plan || 'free',
+            isPremium: isPremiumActive,
+            planExpiresAt: user.planExpiresAt || user.premiumExpiresAt,
+            premiumExpiresAt: user.premiumExpiresAt,
+            couponUsed: user.couponUsed,
+            daysLeft: user.premiumExpiresAt ? Math.max(0, Math.ceil((user.premiumExpiresAt - new Date()) / (1000 * 60 * 60 * 24))) : 0,
+            freeCoursesTaken: user.freeCoursesTaken || [],
+            freeCoursesRemaining: Math.max(0, 2 - (user.freeCoursesTaken?.length || 0))
+        });
+    } catch (error) {
+        console.error('User plan error:', error);
+        res.json({ plan: 'free', isPremium: false });
+    }
+});
 
 // ==================== QUESTION MANAGEMENT ====================
 router.post('/questions', async (req, res) => {
@@ -478,40 +524,3 @@ router.post('/notifications/private', async (req, res) => {
 });
 
 module.exports = router;
-// Payment check middleware for premium features
-const checkPayment = async (req, res, next) => {
-    // Skip for admin/CEO
-    if (req.isAdmin || req.isCEO) return next();
-    
-    const user = await User.findById(req.user._id);
-    if (!user || user.paymentStatus !== 'active' || (user.paymentExpiry && new Date() > user.paymentExpiry)) {
-        return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
-    }
-    next();
-};
-// Check user plan status - PUBLIC
-router.get('/user-plan', async (req, res) => {
-    try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        if (!token) return res.json({ plan: 'free', isPremium: false });
-        
-        const jwt = require('jsonwebtoken');
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const User = require('../models/User');
-        const user = await User.findById(decoded.id).select('plan isPremium planExpiresAt couponUsed');
-        
-        if (!user) return res.json({ plan: 'free', isPremium: false });
-        
-        const isPremium = user.isPremium && user.planExpiresAt && new Date() < user.planExpiresAt;
-        
-        res.json({
-            plan: user.plan || 'free',
-            isPremium: isPremium,
-            planExpiresAt: user.planExpiresAt,
-            couponUsed: user.couponUsed,
-            daysLeft: user.planExpiresAt ? Math.ceil((user.planExpiresAt - new Date()) / (1000 * 60 * 60 * 24)) : 0
-        });
-    } catch (error) {
-        res.json({ plan: 'free', isPremium: false });
-    }
-});
