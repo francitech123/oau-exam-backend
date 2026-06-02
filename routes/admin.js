@@ -229,34 +229,32 @@ const checkPayment = async (req, res, next) => {
     }
 };
 
-// ==================== CHECK USER PLAN STATUS (PUBLIC) ====================
-router.get('/user-plan', async (req, res) => {
+// ==================== USER PLAN CHECK (Single route, no duplicate) ====================
+router.get('/user-plan', protect, async (req, res) => {
     try {
-        const token = req.headers.authorization?.replace('Bearer ', '');
-        if (!token) return res.json({ plan: 'free', isPremium: false });
+        const user = await User.findById(req.user._id).select('plan planType planExpiresAt premiumExpiresAt isPremium payments freeCoursesTaken');
+        if (!user) return res.status(404).json({ error: 'User not found' });
         
-        const jwt = require('jsonwebtoken');
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const user = await User.findById(decoded.id).select('plan isPremium planExpiresAt premiumExpiresAt couponUsed freeCoursesTaken');
-        
-        if (!user) return res.json({ plan: 'free', isPremium: false });
-        
+        // Check if user has an active plan
         const isPremiumActive = (user.isPremium && user.premiumExpiresAt && new Date() < user.premiumExpiresAt) ||
-                                (user.plan !== 'free' && user.planExpiresAt && new Date() < user.planExpiresAt);
+                                (user.plan && user.plan !== 'free' && user.plan !== 'none' && user.planExpiresAt && new Date() < user.planExpiresAt);
+        
+        const planExpiry = user.planExpiresAt || user.premiumExpiresAt;
+        const daysLeft = planExpiry ? Math.max(0, Math.ceil((planExpiry - new Date()) / (1000 * 60 * 60 * 24))) : 0;
         
         res.json({
-            plan: user.plan || 'free',
+            success: true,
+            plan: isPremiumActive ? (user.plan || 'premium') : 'free',
             isPremium: isPremiumActive,
-            planExpiresAt: user.planExpiresAt || user.premiumExpiresAt,
-            premiumExpiresAt: user.premiumExpiresAt,
-            couponUsed: user.couponUsed,
-            daysLeft: user.premiumExpiresAt ? Math.max(0, Math.ceil((user.premiumExpiresAt - new Date()) / (1000 * 60 * 60 * 24))) : 0,
+            planExpiresAt: planExpiry,
+            daysLeft: daysLeft,
             freeCoursesTaken: user.freeCoursesTaken || [],
-            freeCoursesRemaining: Math.max(0, 2 - (user.freeCoursesTaken?.length || 0))
+            freeCoursesRemaining: Math.max(0, 2 - (user.freeCoursesTaken?.length || 0)),
+            payments: user.payments || []
         });
     } catch (error) {
         console.error('User plan error:', error);
-        res.json({ plan: 'free', isPremium: false });
+        res.status(500).json({ error: error.message });
     }
 });
 
