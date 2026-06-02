@@ -57,13 +57,27 @@ const userSchema = new mongoose.Schema({
     averageScore: { type: Number, default: 0 },
     createdAt: { type: Date, default: Date.now }
 });
+// Payment fields
 paymentStatus: { type: String, enum: ['inactive', 'active', 'expired'], default: 'inactive' },
 paymentPlan: { type: String, enum: ['semester', 'full_session', 'free'], default: 'free' },
 paymentReference: { type: String, default: '' },
 paymentAmount: { type: Number, default: 0 },
 paymentDate: { type: Date },
 paymentExpiry: { type: Date },
-
+paymentMethod: { type: String, default: '' },
+pendingPayment: {
+    reference: String,
+    plan: String,
+    amount: Number,
+    initiatedAt: Date
+},
+paymentHistory: [{
+    reference: String,
+    plan: String,
+    amount: Number,
+    date: { type: Date, default: Date.now },
+    status: { type: String, enum: ['success', 'failed', 'refunded'], default: 'success' }
+}],
 // Hash password before saving
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) return next();
