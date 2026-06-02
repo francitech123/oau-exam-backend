@@ -82,11 +82,7 @@ app.use('/api/admin-pages', adminPagesRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/coupons', couponRoutes);
-app.use('/api/materials', materialRoutes);       // Added missing
-app.use('/api/questions', questionRoutes);       // Added missing
-app.use('/api/streaks', streakRoutes);           // Added missing
-app.use('/api/achievements', achievementRoutes); // Added missing
-app.use('/api/study-goals', studyGoalRoutes);    // Added missing
+
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
@@ -112,11 +108,6 @@ app.get('/api/health', (req, res) => {
             payment: '/api/payment',
             access: '/api/access',
             coupons: '/api/coupons',
-            materials: '/api/materials',
-            questions: '/api/questions',
-            streaks: '/api/streaks',
-            achievements: '/api/achievements',
-            studyGoals: '/api/study-goals'
         }
     });
 });
