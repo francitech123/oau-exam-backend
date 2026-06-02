@@ -19,6 +19,8 @@ const scoresRoutes = require('./routes/scores');
 const adminAuthRoutes = require('./routes/adminAuth');
 const chatRoutes = require('./routes/chat');
 const adminPagesRoutes = require('./routes/adminPages');
+const paymentRoutes = require('./routes/payment');
+app.use('/api/payment', paymentRoutes);
 
 const app = express();
 
