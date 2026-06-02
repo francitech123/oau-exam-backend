@@ -218,6 +218,7 @@ router.post('/login', async (req, res) => {
                 paymentStatus: user.paymentStatus || 'inactive',
                 paymentPlan: user.paymentPlan || 'free',
                 paymentExpiry: user.paymentExpiry || null
+                
             }
         });
 
@@ -374,6 +375,29 @@ router.put('/preferences', protect, async (req, res) => {
         res.status(500).json({ error: 'Failed to update preferences' });
     }
 });
+// After user creation, handle coupon
+if (couponCode && couponVerified) {
+    const Coupon = require('../models/Coupon');
+    const coupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
+    
+    if (coupon && coupon.usedCount < coupon.maxUses) {
+        // Apply coupon
+        coupon.usedCount += 1;
+        await coupon.save();
+        
+        // Set user as premium
+        user.plan = 'semester';
+        user.isPremium = true;
+        user.couponUsed = couponCode;
+        
+        // Set plan expiry (6 months for semester)
+        const expiry = new Date();
+        expiry.setMonth(expiry.getMonth() + 6);
+        user.planExpiresAt = expiry;
+        
+        await user.save();
+    }
+}
 
 // ==================== DELETE ACCOUNT ====================
 router.delete('/account', protect, async (req, res) => {
