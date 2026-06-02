@@ -70,11 +70,18 @@ const userSchema = new mongoose.Schema({
         amount: Number,
         initiatedAt: Date
     },
-    // Add this field to your user schema
-plan: { type: String, enum: ['free', 'semester', 'full_session'], default: 'free' },
-planExpiresAt: { type: Date },
-isPremium: { type: Boolean, default: false },
-couponUsed: { type: String, default: '' }
+    
+    // Premium plan fields
+    plan: { type: String, enum: ['free', 'semester', 'full_session'], default: 'free' },
+    planType: { type: String, enum: ['free', 'premium', 'trial', 'semester', 'full_session'], default: 'free' },
+    planExpiresAt: { type: Date },
+    premiumExpiresAt: { type: Date },
+    isPremium: { type: Boolean, default: false },
+    couponUsed: { type: String, default: '' },
+    
+    // Free tier tracking - courses user has accessed (max 2)
+    freeCoursesTaken: [{ type: String, default: [] }],
+    
     paymentHistory: [{
         reference: String,
         plan: String,
@@ -96,6 +103,78 @@ userSchema.pre('save', async function(next) {
 // Compare password method
 userSchema.methods.comparePassword = async function(candidatePassword) {
     return bcrypt.compare(candidatePassword, this.password);
+};
+
+// Virtual to check if premium is active and not expired
+userSchema.virtual('isActivePremium').get(function() {
+    if (!this.isPremium && this.planType !== 'premium' && this.planType !== 'semester' && this.planType !== 'full_session') {
+        return false;
+    }
+    if (this.premiumExpiresAt && new Date() > this.premiumExpiresAt) {
+        return false;
+    }
+    if (this.planExpiresAt && new Date() > this.planExpiresAt) {
+        return false;
+    }
+    return true;
+});
+
+// Virtual to get remaining free courses
+userSchema.virtual('freeCoursesRemaining').get(function() {
+    const taken = this.freeCoursesTaken?.length || 0;
+    return Math.max(0, 2 - taken);
+});
+
+// Method to check if user can access a course
+userSchema.methods.canAccessCourse = function(courseCode) {
+    // Premium users can access all courses
+    if (this.isActivePremium) return true;
+    
+    // Check if user has already accessed this course
+    const freeCoursesTaken = this.freeCoursesTaken || [];
+    if (freeCoursesTaken.includes(courseCode)) return true;
+    
+    // Check if user can take a new free course
+    return freeCoursesTaken.length < 2;
+};
+
+// Method to track a new free course
+userSchema.methods.trackFreeCourse = async function(courseCode) {
+    if (this.isActivePremium) return { success: true, isPremium: true };
+    
+    if (!this.freeCoursesTaken) this.freeCoursesTaken = [];
+    
+    if (this.freeCoursesTaken.includes(courseCode)) {
+        return { success: true, alreadyTracked: true };
+    }
+    
+    if (this.freeCoursesTaken.length >= 2) {
+        return { success: false, error: 'Free plan limited to 2 courses' };
+    }
+    
+    this.freeCoursesTaken.push(courseCode);
+    await this.save();
+    
+    return { 
+        success: true, 
+        coursesUsed: this.freeCoursesTaken.length,
+        coursesRemaining: 2 - this.freeCoursesTaken.length
+    };
+};
+
+// Method to check AI access
+userSchema.methods.hasAiAccess = function() {
+    return this.isActivePremium;
+};
+
+// Method to check exam mode access
+userSchema.methods.hasExamAccess = function() {
+    return this.isActivePremium;
+};
+
+// Method to check test mode access (always true for free users limited to 2 courses)
+userSchema.methods.hasTestAccess = function() {
+    return true; // Test mode always available, but limited by courses
 };
 
 module.exports = mongoose.model('User', userSchema);
