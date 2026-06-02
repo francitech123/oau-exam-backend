@@ -478,3 +478,14 @@ router.post('/notifications/private', async (req, res) => {
 });
 
 module.exports = router;
+// Payment check middleware for premium features
+const checkPayment = async (req, res, next) => {
+    // Skip for admin/CEO
+    if (req.isAdmin || req.isCEO) return next();
+    
+    const user = await User.findById(req.user._id);
+    if (!user || user.paymentStatus !== 'active' || (user.paymentExpiry && new Date() > user.paymentExpiry)) {
+        return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
+    }
+    next();
+};
