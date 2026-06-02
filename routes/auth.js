@@ -2,6 +2,7 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const Coupon = require('../models/Coupon');
 const { protect } = require('../middleware/auth');
 
 const router = express.Router();
@@ -17,7 +18,8 @@ router.post('/register', async (req, res) => {
             fullName, username, email, password, 
             faculty, department, level,
             securityQuestion, securityAnswer,
-            plan  // 'free', 'semester', or 'full_session'
+            plan,  // 'free', 'semester', or 'full_session'
+            couponCode
         } = req.body;
 
         if (!fullName || !username || !password || !faculty || !department || !securityQuestion || !securityAnswer) {
@@ -42,11 +44,27 @@ router.post('/register', async (req, res) => {
         // Set payment status based on plan
         let paymentStatus = 'inactive';
         let paymentPlan = 'free';
+        let isPremium = false;
+        let planType = 'free';
+        let planExpiresAt = null;
+        let premiumExpiresAt = null;
         
         if (plan === 'semester') {
             paymentPlan = 'semester';
+            planType = 'semester';
+            // Set expiry for 6 months
+            const expiry = new Date();
+            expiry.setMonth(expiry.getMonth() + 6);
+            planExpiresAt = expiry;
+            premiumExpiresAt = expiry;
         } else if (plan === 'full_session') {
             paymentPlan = 'full_session';
+            planType = 'full_session';
+            // Set expiry for 1 year
+            const expiry = new Date();
+            expiry.setFullYear(expiry.getFullYear() + 1);
+            planExpiresAt = expiry;
+            premiumExpiresAt = expiry;
         }
 
         // Create user
@@ -86,15 +104,73 @@ router.post('/register', async (req, res) => {
             paymentExpiry: null,
             paymentReference: '',
             paymentMethod: '',
-            paymentHistory: []
+            paymentHistory: [],
+            // Premium fields
+            plan: planType,
+            planType: planType,
+            isPremium: isPremium,
+            planExpiresAt: planExpiresAt,
+            premiumExpiresAt: premiumExpiresAt,
+            freeCoursesTaken: []
         });
+
+        // After user creation, handle coupon if provided
+        let couponApplied = false;
+        if (couponCode) {
+            try {
+                const coupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
+                
+                if (coupon && coupon.usedCount < coupon.maxUses) {
+                    // Apply coupon - gives premium access
+                    coupon.usedCount += 1;
+                    await coupon.save();
+                    
+                    // Set user as premium
+                    user.plan = 'semester';
+                    user.planType = 'premium';
+                    user.isPremium = true;
+                    user.couponUsed = couponCode;
+                    user.paymentStatus = 'active';
+                    user.paymentPlan = 'semester';
+                    
+                    // Set plan expiry (6 months for semester)
+                    const expiry = new Date();
+                    expiry.setMonth(expiry.getMonth() + 6);
+                    user.planExpiresAt = expiry;
+                    user.premiumExpiresAt = expiry;
+                    user.paymentExpiry = expiry;
+                    
+                    await user.save();
+                    couponApplied = true;
+                    
+                    // Add notification for coupon
+                    await Notification.create({
+                        user: user._id,
+                        title: '🎉 Coupon Applied Successfully!',
+                        message: `Your coupon ${couponCode} has been applied. You now have Premium access for 6 months!`,
+                        type: 'success'
+                    });
+                }
+            } catch (couponError) {
+                console.log('Coupon application failed:', couponError.message);
+            }
+        }
 
         // Welcome notification
         try {
+            let welcomeMessage = `Welcome ${fullName.split(' ')[0]}! `;
+            if (couponApplied) {
+                welcomeMessage += `Your coupon has been applied! You have Premium access for 6 months. Enjoy unlimited courses, Exam Mode, and AI Assistant.`;
+            } else if (plan === 'free') {
+                welcomeMessage += `You are on the Free plan with 2 courses. Upgrade to Premium for all 72+ courses, Exam Mode, and AI Assistant.`;
+            } else {
+                welcomeMessage += `Complete your payment to unlock all features.`;
+            }
+            
             await Notification.create({
                 user: user._id,
-                title: '🎉 Welcome to OAU Exam CBT Practice!',
-                message: `Welcome ${fullName.split(' ')[0]}! ${plan === 'free' ? 'You are on the Free Trial plan with limited access.' : 'Complete your payment to unlock all features.'}`,
+                title: couponApplied ? '🎉 Welcome to Premium!' : '🎉 Welcome to OAU Exam CBT Practice!',
+                message: welcomeMessage,
                 type: 'success'
             });
         } catch (notifError) {
@@ -102,13 +178,14 @@ router.post('/register', async (req, res) => {
         }
 
         const token = generateToken(user._id);
-        console.log(`✅ New user registered: ${user.username} | Plan: ${plan}`);
+        console.log(`✅ New user registered: ${user.username} | Plan: ${plan} | Coupon: ${couponApplied ? 'Applied' : 'None'}`);
 
         res.status(201).json({
             success: true,
             token,
-            requiresPayment: plan !== 'free',
+            requiresPayment: plan !== 'free' && !couponApplied,
             plan: plan,
+            couponApplied: couponApplied,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -134,7 +211,9 @@ router.post('/register', async (req, res) => {
                 createdAt: user.createdAt,
                 paymentStatus: user.paymentStatus,
                 paymentPlan: user.paymentPlan,
-                paymentExpiry: user.paymentExpiry
+                paymentExpiry: user.paymentExpiry,
+                isPremium: user.isPremium,
+                planType: user.planType
             }
         });
 
@@ -180,6 +259,14 @@ router.post('/login', async (req, res) => {
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
             user.paymentStatus = 'expired';
         }
+        
+        // Check if premium expired
+        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
+            user.isPremium = false;
+            user.planType = 'free';
+            user.plan = 'free';
+            user.paymentStatus = 'expired';
+        }
 
         await user.save();
 
@@ -217,8 +304,10 @@ router.post('/login', async (req, res) => {
                 lastLogin: user.lastLogin,
                 paymentStatus: user.paymentStatus || 'inactive',
                 paymentPlan: user.paymentPlan || 'free',
-                paymentExpiry: user.paymentExpiry || null
-                
+                paymentExpiry: user.paymentExpiry || null,
+                isPremium: user.isPremium || false,
+                planType: user.planType || 'free',
+                freeCoursesTaken: user.freeCoursesTaken || []
             }
         });
 
@@ -237,6 +326,14 @@ router.get('/me', protect, async (req, res) => {
         // Check payment expiry
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
             user.paymentStatus = 'expired';
+            await user.save();
+        }
+        
+        // Check premium expiry
+        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
+            user.isPremium = false;
+            user.planType = 'free';
+            user.plan = 'free';
             await user.save();
         }
 
@@ -277,7 +374,10 @@ router.get('/me', protect, async (req, res) => {
                 paymentStatus: user.paymentStatus || 'inactive',
                 paymentPlan: user.paymentPlan || 'free',
                 paymentExpiry: user.paymentExpiry || null,
-                paymentAmount: user.paymentAmount || 0
+                paymentAmount: user.paymentAmount || 0,
+                isPremium: user.isPremium || false,
+                planType: user.planType || 'free',
+                freeCoursesTaken: user.freeCoursesTaken || []
             }
         });
 
@@ -375,29 +475,6 @@ router.put('/preferences', protect, async (req, res) => {
         res.status(500).json({ error: 'Failed to update preferences' });
     }
 });
-// After user creation, handle coupon
-if (couponCode && couponVerified) {
-    const Coupon = require('../models/Coupon');
-    const coupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
-    
-    if (coupon && coupon.usedCount < coupon.maxUses) {
-        // Apply coupon
-        coupon.usedCount += 1;
-        await coupon.save();
-        
-        // Set user as premium
-        user.plan = 'semester';
-        user.isPremium = true;
-        user.couponUsed = couponCode;
-        
-        // Set plan expiry (6 months for semester)
-        const expiry = new Date();
-        expiry.setMonth(expiry.getMonth() + 6);
-        user.planExpiresAt = expiry;
-        
-        await user.save();
-    }
-}
 
 // ==================== DELETE ACCOUNT ====================
 router.delete('/account', protect, async (req, res) => {
