@@ -489,3 +489,29 @@ const checkPayment = async (req, res, next) => {
     }
     next();
 };
+// Check user plan status - PUBLIC
+router.get('/user-plan', async (req, res) => {
+    try {
+        const token = req.headers.authorization?.replace('Bearer ', '');
+        if (!token) return res.json({ plan: 'free', isPremium: false });
+        
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        const User = require('../models/User');
+        const user = await User.findById(decoded.id).select('plan isPremium planExpiresAt couponUsed');
+        
+        if (!user) return res.json({ plan: 'free', isPremium: false });
+        
+        const isPremium = user.isPremium && user.planExpiresAt && new Date() < user.planExpiresAt;
+        
+        res.json({
+            plan: user.plan || 'free',
+            isPremium: isPremium,
+            planExpiresAt: user.planExpiresAt,
+            couponUsed: user.couponUsed,
+            daysLeft: user.planExpiresAt ? Math.ceil((user.planExpiresAt - new Date()) / (1000 * 60 * 60 * 24)) : 0
+        });
+    } catch (error) {
+        res.json({ plan: 'free', isPremium: false });
+    }
+});
