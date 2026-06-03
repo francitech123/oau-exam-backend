@@ -8,7 +8,26 @@ const https = require('https');
 
 // Groq API configuration
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
+
+// Multiple models with different capabilities
+const MODELS = {
+    // Best for complex reasoning, math, code (Recommended)
+    primary: "llama-3.3-70b-versatile",
+    // Faster responses, good for simple Q&A
+    fast: "llama-3.1-8b-instant",
+    // Best for long documents (32K context)
+    longContext: "mixtral-8x7b-32768",
+    // Lightweight, good for basic tasks
+    lightweight: "gemma2-9b-it"
+};
+
+// Model capabilities mapping
+const MODEL_CAPABILITIES = {
+    "llama-3.3-70b-versatile": { reasoning: "excellent", speed: "fast", context: 8192 },
+    "llama-3.1-8b-instant": { reasoning: "good", speed: "very_fast", context: 8192 },
+    "mixtral-8x7b-32768": { reasoning: "excellent", speed: "fast", context: 32768 },
+    "gemma2-9b-it": { reasoning: "decent", speed: "fast", context: 8192 }
+};
 
 // Platform knowledge context
 const PLATFORM_CONTEXT = `
@@ -40,11 +59,12 @@ function getUserHistory(userId) {
     return chatHistory[userId];
 }
 
-function callGroqAPI(messages, apiKey) {
+// Function to call Groq API with specific model
+function callGroqAPI(messages, apiKey, model) {
     return new Promise((resolve, reject) => {
         const data = JSON.stringify({
             messages: messages,
-            model: "llama3-70b-8192",
+            model: model,
             temperature: 0.7,
             max_tokens: 4096,
             top_p: 0.95
@@ -83,10 +103,31 @@ function callGroqAPI(messages, apiKey) {
     });
 }
 
+// Function to try multiple models with fallback
+async function callGroqWithFallback(messages, apiKey, preferredModel = MODELS.primary) {
+    const modelsToTry = [preferredModel, MODELS.fast, MODELS.longContext, MODELS.lightweight];
+    const errors = [];
+    
+    for (const model of modelsToTry) {
+        try {
+            console.log(`🔄 Trying model: ${model}...`);
+            const response = await callGroqAPI(messages, apiKey, model);
+            console.log(`✅ Success with model: ${model}`);
+            return { response, modelUsed: model };
+        } catch (error) {
+            console.log(`❌ Model ${model} failed: ${error.message}`);
+            errors.push({ model, error: error.message });
+            // Continue to next model
+        }
+    }
+    
+    throw new Error(`All models failed: ${JSON.stringify(errors)}`);
+}
+
 // ==================== CHAT ENDPOINT ====================
 router.post('/chat', protect, async (req, res) => {
     try {
-        const { message, conversationId, thinkMode } = req.body;
+        const { message, conversationId, thinkMode, modelPreference } = req.body;
         
         if (!message || !message.trim()) {
             return res.status(400).json({ error: 'Message is required' });
@@ -102,11 +143,30 @@ router.post('/chat', protect, async (req, res) => {
         // Add user message
         history.push({ role: 'user', content: message });
 
+        // Choose model based on preference or message type
+        let selectedModel = MODELS.primary;
+        
+        if (modelPreference === 'fast') {
+            selectedModel = MODELS.fast;
+        } else if (modelPreference === 'long') {
+            selectedModel = MODELS.longContext;
+        } else if (modelPreference === 'light') {
+            selectedModel = MODELS.lightweight;
+        } else if (message.length > 8000) {
+            // Long message, use long context model
+            selectedModel = MODELS.longContext;
+        } else if (message.toLowerCase().includes('quick') || message.toLowerCase().includes('simple')) {
+            // Simple questions can use faster model
+            selectedModel = MODELS.fast;
+        }
+
         // Build messages
         let systemPrompt = `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Provide clear, step-by-step explanations. Use LaTeX for math with $$ or $.`;
 
         if (thinkMode) {
             systemPrompt += ` Provide EXTREMELY detailed step-by-step reasoning.`;
+            // Use primary model for deep thinking (best reasoning)
+            selectedModel = MODELS.primary;
         }
 
         const messages = [{ role: 'system', content: systemPrompt }];
@@ -118,14 +178,19 @@ router.post('/chat', protect, async (req, res) => {
         // Add current message
         messages.push({ role: 'user', content: message });
 
-        console.log(`🤖 Calling Groq API...`);
+        console.log(`🤖 Calling Groq API with preferred model: ${selectedModel}...`);
 
-        const aiResponse = await callGroqAPI(messages, GROQ_API_KEY);
+        const { response: aiResponse, modelUsed } = await callGroqWithFallback(messages, GROQ_API_KEY, selectedModel);
 
         // Add response to history
         history.push({ role: 'assistant', content: aiResponse });
 
-        res.json({ success: true, response: aiResponse, conversationId: convId });
+        res.json({ 
+            success: true, 
+            response: aiResponse, 
+            conversationId: convId,
+            modelUsed: modelUsed  // Optional: let frontend know which model was used
+        });
 
     } catch (error) {
         console.error('AI chat error:', error.message);
@@ -144,13 +209,9 @@ router.post('/upload-image', protect, upload.single('image'), async (req, res) =
             return res.status(500).json({ error: 'AI service not configured' });
         }
 
-        const base64Image = req.file.buffer.toString('base64');
-        const mimeType = req.file.mimetype;
-
-        // Groq doesn't support vision yet, so return helpful message
         res.json({ 
             success: true, 
-            response: "Image upload is coming soon! For now, please describe the question in text, and I'll help you solve it step by step. You can also type math problems using LaTeX format like $$\\frac{x}{2}$$."
+            response: "Image upload is coming soon! For now, please describe the question in text, and I'll help you solve it step by step."
         });
 
     } catch (error) {
@@ -188,12 +249,28 @@ router.delete('/conversation/:id', protect, (req, res) => {
     res.json({ success: true });
 });
 
+// ==================== GET AVAILABLE MODELS ====================
+router.get('/models', protect, (req, res) => {
+    res.json({ 
+        success: true, 
+        models: MODELS,
+        capabilities: MODEL_CAPABILITIES,
+        defaultModel: MODELS.primary
+    });
+});
+
 // ==================== HEALTH CHECK ====================
 router.get('/health', async (req, res) => {
     if (!GROQ_API_KEY) {
         return res.json({ status: 'not_configured', message: 'GROQ_API_KEY not set', provider: 'Groq' });
     }
-    res.json({ status: 'ready', message: 'AI service is configured with Groq Llama 3', provider: 'Groq' });
+    res.json({ 
+        status: 'ready', 
+        message: `AI service configured with multiple models`,
+        provider: 'Groq',
+        availableModels: Object.values(MODELS),
+        defaultModel: MODELS.primary
+    });
 });
 
 module.exports = router;
