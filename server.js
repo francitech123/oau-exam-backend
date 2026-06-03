@@ -15,6 +15,7 @@ const leaderboardRoutes = require('./routes/leaderboard');
 const commentRoutes = require('./routes/comments');
 const adminRoutes = require('./routes/admin');
 const scoresRoutes = require('./routes/scores');
+const aiRoutes = require('./routes/ai');
 const adminAuthRoutes = require('./routes/adminAuth');
 const chatRoutes = require('./routes/chat');
 const adminPagesRoutes = require('./routes/adminPages');
