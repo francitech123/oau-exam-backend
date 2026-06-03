@@ -1,14 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { protect } = require('../middleware/auth');
-
-// Initialize Groq
-const Groq = require('groq-sdk');
-
-// Initialize with API key from environment variables
-const groq = new Groq({
-    apiKey: process.env.GROQ_API_KEY
-});
+const https = require('https');
 
 // In-memory storage for conversations (replace with database in production)
 const conversations = new Map();
@@ -18,6 +11,60 @@ function generateId() {
     return Date.now().toString() + '_' + Math.random().toString(36).substring(2, 8);
 }
 
+// Helper: Make HTTPS request to Groq API
+function callGroqAPI(messages, apiKey) {
+    return new Promise((resolve, reject) => {
+        const data = JSON.stringify({
+            messages: messages,
+            model: "llama3-70b-8192",
+            temperature: 0.7,
+            max_tokens: 4096,
+            top_p: 0.95
+        });
+
+        const options = {
+            hostname: 'api.groq.com',
+            path: '/openai/v1/chat/completions',
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data)
+            }
+        };
+
+        const req = https.request(options, (res) => {
+            let responseData = '';
+            
+            res.on('data', (chunk) => {
+                responseData += chunk;
+            });
+            
+            res.on('end', () => {
+                try {
+                    const jsonResponse = JSON.parse(responseData);
+                    if (jsonResponse.error) {
+                        reject(new Error(jsonResponse.error.message));
+                    } else if (jsonResponse.choices && jsonResponse.choices[0]) {
+                        resolve(jsonResponse.choices[0].message.content);
+                    } else {
+                        reject(new Error('Invalid response from Groq API'));
+                    }
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+
+        req.on('error', (error) => {
+            reject(error);
+        });
+
+        req.write(data);
+        req.end();
+    });
+}
+
 // ==================== CHAT ENDPOINT ====================
 router.post('/chat', protect, async (req, res) => {
     try {
@@ -25,6 +72,12 @@ router.post('/chat', protect, async (req, res) => {
         
         if (!message) {
             return res.status(400).json({ error: 'Message is required' });
+        }
+        
+        const apiKey = process.env.GROQ_API_KEY;
+        if (!apiKey) {
+            console.error('GROQ_API_KEY not set in environment variables');
+            return res.status(500).json({ error: 'API configuration error' });
         }
         
         // Build system prompt based on mode
@@ -59,7 +112,6 @@ Guidelines:
         
         if (conversationId && conversations.has(conversationId)) {
             const history = conversations.get(conversationId);
-            // Get last 10 messages for context
             const recentHistory = history.slice(-10);
             messages.push(...recentHistory);
         }
@@ -70,19 +122,10 @@ Guidelines:
         console.log(`🤖 Sending request to Groq API... Mode: ${thinkMode ? 'Deep Think' : 'Normal'}`);
         
         // Call Groq API
-        const completion = await groq.chat.completions.create({
-            messages: messages,
-            model: "llama3-70b-8192", // Best for education
-            temperature: 0.7,
-            max_tokens: 4096,
-            top_p: 0.95,
-        });
-        
-        const response = completion.choices[0].message.content;
+        const response = await callGroqAPI(messages, apiKey);
         
         // Save to conversation history
         if (!conversationId) {
-            // Create new conversation
             const newId = generateId();
             conversations.set(newId, [
                 { role: "user", content: message },
@@ -91,7 +134,6 @@ Guidelines:
             console.log(`✅ New conversation created: ${newId}`);
             res.json({ success: true, response, conversationId: newId });
         } else {
-            // Update existing conversation
             const history = conversations.get(conversationId) || [];
             history.push({ role: "user", content: message });
             history.push({ role: "assistant", content: response });
@@ -101,10 +143,9 @@ Guidelines:
         }
         
     } catch (error) {
-        console.error('❌ Groq API error:', error);
+        console.error('❌ Groq API error:', error.message);
         
-        // Check for rate limit error
-        if (error.status === 429) {
+        if (error.message.includes('rate limit') || error.message.includes('429')) {
             res.status(429).json({ error: 'Rate limit reached. Please wait a moment before sending another message.' });
         } else {
             res.status(500).json({ error: 'Failed to generate response. Please try again.' });
@@ -122,7 +163,6 @@ router.get('/conversation/:id', protect, async (req, res) => {
             return res.status(404).json({ error: 'Conversation not found' });
         }
         
-        // Format messages for frontend
         const messages = conversation.map(msg => ({
             role: msg.role,
             content: msg.content
@@ -152,7 +192,6 @@ router.get('/conversations', protect, async (req, res) => {
             }
         }
         
-        // Sort by newest first
         userConvs.sort((a, b) => b.createdAt - a.createdAt);
         
         res.json({ success: true, conversations: userConvs.slice(0, 50) });
@@ -193,11 +232,13 @@ router.post('/new-conversation', protect, async (req, res) => {
 
 // ==================== HEALTH CHECK ====================
 router.get('/health', async (req, res) => {
+    const apiKey = process.env.GROQ_API_KEY;
     res.json({ 
         status: 'OK', 
         provider: 'Groq',
         model: 'llama3-70b-8192',
-        activeConversations: conversations.size
+        activeConversations: conversations.size,
+        apiKeyConfigured: !!apiKey
     });
 });
 
