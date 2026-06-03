@@ -3,15 +3,13 @@ const router = express.Router();
 const { protect } = require('../middleware/auth');
 const https = require('https');
 
-// In-memory storage for conversations (replace with database in production)
+// In-memory storage for conversations
 const conversations = new Map();
 
-// Helper: Generate a unique ID
 function generateId() {
     return Date.now().toString() + '_' + Math.random().toString(36).substring(2, 8);
 }
 
-// Helper: Make HTTPS request to Groq API
 function callGroqAPI(messages, apiKey) {
     return new Promise((resolve, reject) => {
         const data = JSON.stringify({
@@ -36,9 +34,7 @@ function callGroqAPI(messages, apiKey) {
         const req = https.request(options, (res) => {
             let responseData = '';
             
-            res.on('data', (chunk) => {
-                responseData += chunk;
-            });
+            res.on('data', (chunk) => { responseData += chunk; });
             
             res.on('end', () => {
                 try {
@@ -56,16 +52,12 @@ function callGroqAPI(messages, apiKey) {
             });
         });
 
-        req.on('error', (error) => {
-            reject(error);
-        });
-
+        req.on('error', (error) => { reject(error); });
         req.write(data);
         req.end();
     });
 }
 
-// ==================== CHAT ENDPOINT ====================
 router.post('/chat', protect, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, searchMode } = req.body;
@@ -74,13 +66,13 @@ router.post('/chat', protect, async (req, res) => {
             return res.status(400).json({ error: 'Message is required' });
         }
         
+        // Get API key from environment (Render will inject this)
         const apiKey = process.env.GROQ_API_KEY;
         if (!apiKey) {
-            console.error('GROQ_API_KEY not set in environment variables');
-            return res.status(500).json({ error: 'API configuration error' });
+            console.error('❌ GROQ_API_KEY not set in environment variables');
+            return res.status(500).json({ error: 'API configuration error. Please contact support.' });
         }
         
-        // Build system prompt based on mode
         let systemPrompt = `You are a helpful AI study assistant for university students.
         
 Your responsibilities:
@@ -103,11 +95,6 @@ Guidelines:
             systemPrompt += `\n\nIMPORTANT: The user wants DEEP REASONING. Provide EXTREMELY detailed step-by-step analysis. Break down every concept thoroughly. Show all intermediate steps. Think through the problem carefully.`;
         }
         
-        if (searchMode) {
-            systemPrompt += `\n\nIMPORTANT: The user wants ACCURATE FACTUAL INFORMATION. Provide well-researched, accurate responses. Cite relevant information.`;
-        }
-        
-        // Build messages array with history
         let messages = [{ role: "system", content: systemPrompt }];
         
         if (conversationId && conversations.has(conversationId)) {
@@ -116,29 +103,24 @@ Guidelines:
             messages.push(...recentHistory);
         }
         
-        // Add current user message
         messages.push({ role: "user", content: message });
         
-        console.log(`🤖 Sending request to Groq API... Mode: ${thinkMode ? 'Deep Think' : 'Normal'}`);
+        console.log(`🤖 Sending to Groq... Mode: ${thinkMode ? 'Deep Think' : 'Normal'}`);
         
-        // Call Groq API
         const response = await callGroqAPI(messages, apiKey);
         
-        // Save to conversation history
         if (!conversationId) {
             const newId = generateId();
             conversations.set(newId, [
                 { role: "user", content: message },
                 { role: "assistant", content: response }
             ]);
-            console.log(`✅ New conversation created: ${newId}`);
             res.json({ success: true, response, conversationId: newId });
         } else {
             const history = conversations.get(conversationId) || [];
             history.push({ role: "user", content: message });
             history.push({ role: "assistant", content: response });
             conversations.set(conversationId, history);
-            console.log(`✅ Conversation updated: ${conversationId}`);
             res.json({ success: true, response, conversationId });
         }
         
@@ -146,14 +128,15 @@ Guidelines:
         console.error('❌ Groq API error:', error.message);
         
         if (error.message.includes('rate limit') || error.message.includes('429')) {
-            res.status(429).json({ error: 'Rate limit reached. Please wait a moment before sending another message.' });
+            res.status(429).json({ error: 'Rate limit reached. Please wait a moment.' });
+        } else if (error.message.includes('API key')) {
+            res.status(401).json({ error: 'Invalid API key. Please check configuration.' });
         } else {
             res.status(500).json({ error: 'Failed to generate response. Please try again.' });
         }
     }
 });
 
-// ==================== GET CONVERSATION HISTORY ====================
 router.get('/conversation/:id', protect, async (req, res) => {
     try {
         const { id } = req.params;
@@ -163,19 +146,12 @@ router.get('/conversation/:id', protect, async (req, res) => {
             return res.status(404).json({ error: 'Conversation not found' });
         }
         
-        const messages = conversation.map(msg => ({
-            role: msg.role,
-            content: msg.content
-        }));
-        
-        res.json({ success: true, messages });
+        res.json({ success: true, messages: conversation });
     } catch (error) {
-        console.error('Error fetching conversation:', error);
         res.status(500).json({ error: 'Failed to fetch conversation' });
     }
 });
 
-// ==================== GET ALL CONVERSATIONS ====================
 router.get('/conversations', protect, async (req, res) => {
     try {
         const userConvs = [];
@@ -193,44 +169,31 @@ router.get('/conversations', protect, async (req, res) => {
         }
         
         userConvs.sort((a, b) => b.createdAt - a.createdAt);
-        
         res.json({ success: true, conversations: userConvs.slice(0, 50) });
     } catch (error) {
-        console.error('Error fetching conversations:', error);
         res.json({ success: true, conversations: [] });
     }
 });
 
-// ==================== DELETE CONVERSATION ====================
 router.delete('/conversation/:id', protect, async (req, res) => {
     try {
-        const { id } = req.params;
-        
-        if (conversations.has(id)) {
-            conversations.delete(id);
-            res.json({ success: true });
-        } else {
-            res.status(404).json({ error: 'Conversation not found' });
-        }
+        conversations.delete(req.params.id);
+        res.json({ success: true });
     } catch (error) {
-        console.error('Error deleting conversation:', error);
         res.status(500).json({ error: 'Failed to delete conversation' });
     }
 });
 
-// ==================== CREATE NEW CONVERSATION ====================
 router.post('/new-conversation', protect, async (req, res) => {
     try {
         const newId = generateId();
         conversations.set(newId, []);
         res.json({ success: true, conversationId: newId });
     } catch (error) {
-        console.error('Error creating conversation:', error);
         res.status(500).json({ error: 'Failed to create conversation' });
     }
 });
 
-// ==================== HEALTH CHECK ====================
 router.get('/health', async (req, res) => {
     const apiKey = process.env.GROQ_API_KEY;
     res.json({ 
