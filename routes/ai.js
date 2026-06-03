@@ -6,30 +6,19 @@ const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const https = require('https');
 
-// Groq API configuration
+// API Keys
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY; // For image analysis
 
-// Multiple models with different capabilities
+// Models
 const MODELS = {
-    // Best for complex reasoning, math, code (Recommended)
     primary: "llama-3.3-70b-versatile",
-    // Faster responses, good for simple Q&A
     fast: "llama-3.1-8b-instant",
-    // Best for long documents (32K context)
     longContext: "mixtral-8x7b-32768",
-    // Lightweight, good for basic tasks
     lightweight: "gemma2-9b-it"
 };
 
-// Model capabilities mapping
-const MODEL_CAPABILITIES = {
-    "llama-3.3-70b-versatile": { reasoning: "excellent", speed: "fast", context: 8192 },
-    "llama-3.1-8b-instant": { reasoning: "good", speed: "very_fast", context: 8192 },
-    "mixtral-8x7b-32768": { reasoning: "excellent", speed: "fast", context: 32768 },
-    "gemma2-9b-it": { reasoning: "decent", speed: "fast", context: 8192 }
-};
-
-// Platform knowledge context
+// Platform context
 const PLATFORM_CONTEXT = `
 You are an AI Study Assistant for a university CBT exam practice platform.
 
@@ -38,15 +27,12 @@ PLATFORM DETAILS:
 - Test Mode: Practice with hints available
 - Leaderboard: Top students ranked by performance
 - Dashboard: Shows pass/fail charts, weekly progress
-- Anti-cheat: Tab switch detection, auto-submit
 
-IMPORTANT FORMATTING RULES:
-- For mathematical expressions, use LaTeX notation wrapped in $$ for display math or $ for inline math
-- Use \\begin{bmatrix} ... \\end{bmatrix} for matrices
+FORMATTING RULES:
+- For math: Use LaTeX with $$ for display math or $ for inline math
 - Use \\frac{}{} for fractions, \\sqrt{} for square roots
-- Format all math answers with proper LaTeX so they render beautifully
-- Keep responses helpful, concise, and student-friendly
-- Show step-by-step solutions for math/chemistry/physics questions
+- Keep responses helpful and student-friendly
+- Show step-by-step solutions
 `;
 
 // In-memory chat history
@@ -59,7 +45,7 @@ function getUserHistory(userId) {
     return chatHistory[userId];
 }
 
-// Function to call Groq API with specific model
+// Call Groq API for text
 function callGroqAPI(messages, apiKey, model) {
     return new Promise((resolve, reject) => {
         const data = JSON.stringify({
@@ -103,28 +89,78 @@ function callGroqAPI(messages, apiKey, model) {
     });
 }
 
-// Function to try multiple models with fallback
+// Call Gemini API for image analysis
+async function analyzeImageWithGemini(imageBase64, mimeType, question) {
+    return new Promise((resolve, reject) => {
+        const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this image carefully. ${question || 'What is in this image? If it contains a question, solve it step-by-step. If it contains math, use LaTeX formatting. If it contains a diagram or problem, explain it clearly.'}`;
+        
+        const data = JSON.stringify({
+            contents: [{
+                parts: [
+                    { text: prompt },
+                    { inlineData: { mimeType: mimeType, data: imageBase64 } }
+                ]
+            }],
+            generationConfig: {
+                temperature: 0.7,
+                maxOutputTokens: 4096
+            }
+        });
+
+        const options = {
+            hostname: 'generativelanguage.googleapis.com',
+            path: `/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data)
+            }
+        };
+
+        const req = https.request(options, (res) => {
+            let responseData = '';
+            res.on('data', (chunk) => { responseData += chunk; });
+            res.on('end', () => {
+                try {
+                    const jsonResponse = JSON.parse(responseData);
+                    if (jsonResponse.error) {
+                        reject(new Error(jsonResponse.error.message));
+                    } else {
+                        const text = jsonResponse.candidates?.[0]?.content?.parts?.[0]?.text || 'Could not analyze the image.';
+                        resolve(text);
+                    }
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+        req.on('error', reject);
+        req.write(data);
+        req.end();
+    });
+}
+
+// Try multiple models with fallback
 async function callGroqWithFallback(messages, apiKey, preferredModel = MODELS.primary) {
     const modelsToTry = [preferredModel, MODELS.fast, MODELS.longContext, MODELS.lightweight];
     const errors = [];
     
     for (const model of modelsToTry) {
         try {
-            console.log(`🔄 Trying model: ${model}...`);
+            console.log(`🔄 Trying Groq model: ${model}...`);
             const response = await callGroqAPI(messages, apiKey, model);
             console.log(`✅ Success with model: ${model}`);
             return { response, modelUsed: model };
         } catch (error) {
             console.log(`❌ Model ${model} failed: ${error.message}`);
             errors.push({ model, error: error.message });
-            // Continue to next model
         }
     }
     
     throw new Error(`All models failed: ${JSON.stringify(errors)}`);
 }
 
-// ==================== CHAT ENDPOINT ====================
+// ==================== TEXT CHAT ENDPOINT ====================
 router.post('/chat', protect, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, modelPreference } = req.body;
@@ -134,62 +170,41 @@ router.post('/chat', protect, async (req, res) => {
         }
 
         if (!GROQ_API_KEY) {
-            return res.status(500).json({ error: 'AI service not configured. Please set GROQ_API_KEY in environment variables.' });
+            return res.status(500).json({ error: 'AI service not configured. Please set GROQ_API_KEY.' });
         }
 
         const convId = conversationId || 'default';
         const history = getUserHistory(convId);
 
-        // Add user message
         history.push({ role: 'user', content: message });
 
-        // Choose model based on preference or message type
         let selectedModel = MODELS.primary;
-        
-        if (modelPreference === 'fast') {
-            selectedModel = MODELS.fast;
-        } else if (modelPreference === 'long') {
-            selectedModel = MODELS.longContext;
-        } else if (modelPreference === 'light') {
-            selectedModel = MODELS.lightweight;
-        } else if (message.length > 8000) {
-            // Long message, use long context model
-            selectedModel = MODELS.longContext;
-        } else if (message.toLowerCase().includes('quick') || message.toLowerCase().includes('simple')) {
-            // Simple questions can use faster model
-            selectedModel = MODELS.fast;
-        }
+        if (modelPreference === 'fast') selectedModel = MODELS.fast;
+        else if (modelPreference === 'long') selectedModel = MODELS.longContext;
+        else if (modelPreference === 'light') selectedModel = MODELS.lightweight;
 
-        // Build messages
-        let systemPrompt = `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Provide clear, step-by-step explanations. Use LaTeX for math with $$ or $.`;
+        let systemPrompt = `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Provide clear, step-by-step explanations.`;
 
         if (thinkMode) {
             systemPrompt += ` Provide EXTREMELY detailed step-by-step reasoning.`;
-            // Use primary model for deep thinking (best reasoning)
-            selectedModel = MODELS.primary;
         }
 
         const messages = [{ role: 'system', content: systemPrompt }];
-        
-        // Add last 10 messages for context
         const recentHistory = history.slice(-10);
         messages.push(...recentHistory);
-        
-        // Add current message
         messages.push({ role: 'user', content: message });
 
-        console.log(`🤖 Calling Groq API with preferred model: ${selectedModel}...`);
+        console.log(`🤖 Calling Groq API with model: ${selectedModel}...`);
 
         const { response: aiResponse, modelUsed } = await callGroqWithFallback(messages, GROQ_API_KEY, selectedModel);
 
-        // Add response to history
         history.push({ role: 'assistant', content: aiResponse });
 
         res.json({ 
             success: true, 
             response: aiResponse, 
             conversationId: convId,
-            modelUsed: modelUsed  // Optional: let frontend know which model was used
+            modelUsed: modelUsed
         });
 
     } catch (error) {
@@ -198,36 +213,64 @@ router.post('/chat', protect, async (req, res) => {
     }
 });
 
-// ==================== IMAGE UPLOAD ====================
+// ==================== IMAGE UPLOAD ENDPOINT (Uses Gemini Vision) ====================
 router.post('/upload-image', protect, upload.single('image'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
 
-        if (!GROQ_API_KEY) {
-            return res.status(500).json({ error: 'AI service not configured' });
+        if (!GEMINI_API_KEY) {
+            return res.status(500).json({ error: 'Image analysis not configured. Please set GEMINI_API_KEY for vision capabilities.' });
+        }
+
+        const caption = req.body.caption || '';
+        const base64Image = req.file.buffer.toString('base64');
+        const mimeType = req.file.mimetype;
+
+        console.log(`📷 Analyzing ${mimeType} image...`);
+
+        // Analyze image with Gemini Vision
+        const analysis = await analyzeImageWithGemini(base64Image, mimeType, caption);
+
+        // Also get a conversational response from Groq based on the analysis
+        if (GROQ_API_KEY) {
+            try {
+                const groqMessages = [
+                    { role: 'system', content: `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Based on the image analysis below, provide a friendly, helpful response to the student.` },
+                    { role: 'user', content: `Image analysis result: ${analysis}\n\nStudent's question: ${caption || 'Please explain what you see in this image.'}\n\nProvide a helpful response.` }
+                ];
+                
+                const groqResponse = await callGroqAPI(groqMessages, GROQ_API_KEY, MODELS.primary);
+                
+                return res.json({ 
+                    success: true, 
+                    response: groqResponse,
+                    analysis: analysis
+                });
+            } catch (groqError) {
+                console.log('Groq enhancement failed, returning raw analysis:', groqError.message);
+            }
         }
 
         res.json({ 
             success: true, 
-            response: "Image upload is coming soon! For now, please describe the question in text, and I'll help you solve it step by step."
+            response: analysis
         });
 
     } catch (error) {
-        console.error('Image upload error:', error);
-        res.status(500).json({ error: 'Failed to process image' });
+        console.error('Image upload error:', error.message);
+        res.status(500).json({ error: 'Failed to analyze image: ' + error.message });
     }
 });
 
-// ==================== NEW CONVERSATION ====================
+// ==================== CONVERSATION MANAGEMENT ====================
 router.post('/new-conversation', protect, (req, res) => {
     const convId = 'conv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
     chatHistory[convId] = [];
     res.json({ success: true, conversationId: convId });
 });
 
-// ==================== GET CONVERSATIONS ====================
 router.get('/conversations', protect, (req, res) => {
     const conversations = Object.keys(chatHistory).map(id => {
         const msgs = chatHistory[id];
@@ -237,39 +280,31 @@ router.get('/conversations', protect, (req, res) => {
     res.json({ success: true, conversations });
 });
 
-// ==================== GET CONVERSATION MESSAGES ====================
 router.get('/conversation/:id', protect, (req, res) => {
     const messages = chatHistory[req.params.id] || [];
     res.json({ success: true, messages });
 });
 
-// ==================== DELETE CONVERSATION ====================
 router.delete('/conversation/:id', protect, (req, res) => {
     delete chatHistory[req.params.id];
     res.json({ success: true });
 });
 
-// ==================== GET AVAILABLE MODELS ====================
 router.get('/models', protect, (req, res) => {
     res.json({ 
         success: true, 
         models: MODELS,
-        capabilities: MODEL_CAPABILITIES,
         defaultModel: MODELS.primary
     });
 });
 
-// ==================== HEALTH CHECK ====================
 router.get('/health', async (req, res) => {
-    if (!GROQ_API_KEY) {
-        return res.json({ status: 'not_configured', message: 'GROQ_API_KEY not set', provider: 'Groq' });
-    }
     res.json({ 
         status: 'ready', 
-        message: `AI service configured with multiple models`,
-        provider: 'Groq',
-        availableModels: Object.values(MODELS),
-        defaultModel: MODELS.primary
+        provider: 'Groq + Gemini Vision',
+        groqConfigured: !!GROQ_API_KEY,
+        geminiConfigured: !!GEMINI_API_KEY,
+        models: MODELS
     });
 });
 
