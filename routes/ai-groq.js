@@ -58,6 +58,7 @@ function callGroqAPI(messages, apiKey) {
     });
 }
 
+// ==================== CHAT ENDPOINT ====================
 router.post('/chat', protect, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, searchMode } = req.body;
@@ -66,13 +67,13 @@ router.post('/chat', protect, async (req, res) => {
             return res.status(400).json({ error: 'Message is required' });
         }
         
-        // Get API key from environment (Render will inject this)
         const apiKey = process.env.GROQ_API_KEY;
         if (!apiKey) {
             console.error('❌ GROQ_API_KEY not set in environment variables');
-            return res.status(500).json({ error: 'API configuration error. Please contact support.' });
+            return res.status(500).json({ error: 'AI service not configured. Please contact support.' });
         }
         
+        // Build system prompt
         let systemPrompt = `You are a helpful AI study assistant for university students.
         
 Your responsibilities:
@@ -95,6 +96,7 @@ Guidelines:
             systemPrompt += `\n\nIMPORTANT: The user wants DEEP REASONING. Provide EXTREMELY detailed step-by-step analysis. Break down every concept thoroughly. Show all intermediate steps. Think through the problem carefully.`;
         }
         
+        // Build messages array with history
         let messages = [{ role: "system", content: systemPrompt }];
         
         if (conversationId && conversations.has(conversationId)) {
@@ -105,7 +107,7 @@ Guidelines:
         
         messages.push({ role: "user", content: message });
         
-        console.log(`🤖 Sending to Groq... Mode: ${thinkMode ? 'Deep Think' : 'Normal'}`);
+        console.log(`🤖 Sending to Groq API... Mode: ${thinkMode ? 'Deep Think' : 'Normal'}`);
         
         const response = await callGroqAPI(messages, apiKey);
         
@@ -128,7 +130,7 @@ Guidelines:
         console.error('❌ Groq API error:', error.message);
         
         if (error.message.includes('rate limit') || error.message.includes('429')) {
-            res.status(429).json({ error: 'Rate limit reached. Please wait a moment.' });
+            res.status(429).json({ error: 'Rate limit reached. Please wait a moment before sending another message.' });
         } else if (error.message.includes('API key')) {
             res.status(401).json({ error: 'Invalid API key. Please check configuration.' });
         } else {
@@ -137,6 +139,7 @@ Guidelines:
     }
 });
 
+// ==================== GET CONVERSATION ====================
 router.get('/conversation/:id', protect, async (req, res) => {
     try {
         const { id } = req.params;
@@ -152,6 +155,7 @@ router.get('/conversation/:id', protect, async (req, res) => {
     }
 });
 
+// ==================== GET ALL CONVERSATIONS ====================
 router.get('/conversations', protect, async (req, res) => {
     try {
         const userConvs = [];
@@ -175,6 +179,7 @@ router.get('/conversations', protect, async (req, res) => {
     }
 });
 
+// ==================== DELETE CONVERSATION ====================
 router.delete('/conversation/:id', protect, async (req, res) => {
     try {
         conversations.delete(req.params.id);
@@ -184,6 +189,7 @@ router.delete('/conversation/:id', protect, async (req, res) => {
     }
 });
 
+// ==================== CREATE NEW CONVERSATION ====================
 router.post('/new-conversation', protect, async (req, res) => {
     try {
         const newId = generateId();
@@ -194,6 +200,7 @@ router.post('/new-conversation', protect, async (req, res) => {
     }
 });
 
+// ==================== HEALTH CHECK ====================
 router.get('/health', async (req, res) => {
     const apiKey = process.env.GROQ_API_KEY;
     res.json({ 
