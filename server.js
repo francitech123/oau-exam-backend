@@ -10,7 +10,6 @@ const authRoutes = require('./routes/auth');
 const examRoutes = require('./routes/exams');
 const testRoutes = require('./routes/tests');
 const userRoutes = require('./routes/users');
-const aiRoutes = require('./routes/ai');
 const notificationRoutes = require('./routes/notifications');
 const leaderboardRoutes = require('./routes/leaderboard');
 const commentRoutes = require('./routes/comments');
