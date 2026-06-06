@@ -229,10 +229,10 @@ router.get('/profile', protect, async (req, res) => {
     }
 });
 
-// ==================== UPDATE USER PROFILE ====================
+// Update user profile
 router.put('/profile', protect, async (req, res) => {
     try {
-        const { fullName, faculty, department, level, profilePicture, email } = req.body;
+        const { fullName, faculty, department, level, profilePicture, studyGoals } = req.body;
         
         if (fullName) req.user.fullName = fullName;
         if (faculty) req.user.faculty = faculty;
@@ -242,7 +242,10 @@ router.put('/profile', protect, async (req, res) => {
             req.user.profilePicture = profilePicture;
             req.user.hasProfilePicture = true;
         }
-        if (email) req.user.email = email.toLowerCase();
+        if (studyGoals) {
+            if (!req.user.studyGoals) req.user.studyGoals = {};
+            req.user.studyGoals = { ...req.user.studyGoals, ...studyGoals };
+        }
         
         await req.user.save();
         
@@ -257,10 +260,13 @@ router.put('/profile', protect, async (req, res) => {
                 department: req.user.department,
                 level: req.user.level,
                 profilePicture: req.user.profilePicture,
-                hasProfilePicture: req.user.hasProfilePicture
+                hasProfilePicture: req.user.hasProfilePicture,
+                studyGoals: req.user.studyGoals
             }
         });
+        
     } catch (error) {
+        console.error('Profile update error:', error);
         res.status(500).json({ error: 'Failed to update profile' });
     }
 });
