@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
+const { protect } = require('../middleware/auth');  // ← ADD THIS LINE
 
 // Get leaderboard (top 100 users by average score)
 router.get('/', async (req, res) => {
