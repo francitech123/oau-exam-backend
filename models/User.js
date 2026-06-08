@@ -90,21 +90,21 @@ const userSchema = new mongoose.Schema({
         date: { type: Date, default: Date.now },
         status: { type: String, enum: ['success', 'failed', 'refunded'], default: 'success' }
     }],
-  
-    // Add these to the existing User schema
-verifiedDevices: [{
-    deviceId: String,
-    deviceName: String,
-    browser: String,
-    lastLogin: Date,
-    verified: { type: Boolean, default: false }
-}],
-emailVerified: { type: Boolean, default: false },
-emailVerificationToken: String,
-emailVerificationExpires: Date,
-lastActivity: { type: Date, default: Date.now },
-sessionToken: String,
-sessionExpires: Date
+    
+    // ==================== DEVICE & EMAIL VERIFICATION FIELDS ====================
+    verifiedDevices: [{
+        deviceId: String,
+        deviceName: String,
+        browser: String,
+        lastLogin: Date,
+        verified: { type: Boolean, default: false }
+    }],
+    emailVerified: { type: Boolean, default: false },
+    emailVerificationToken: String,
+    emailVerificationExpires: Date,
+    lastActivity: { type: Date, default: Date.now },
+    sessionToken: String,
+    sessionExpires: Date,
     
     // Additional payments array for compatibility
     payments: [{
