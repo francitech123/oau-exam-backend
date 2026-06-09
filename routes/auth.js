@@ -262,20 +262,30 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Single Session + Device Verification) ====================
+// ==================== LOGIN (Supports Username OR Email) ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, password, deviceInfo } = req.body;
-
-        if (!username || !password) {
-            return res.status(400).json({ error: 'Please provide username and password' });
+        const { username, email, password, deviceInfo } = req.body;
+        
+        // Support both username and email login
+        const identifier = username || email;
+        
+        if (!identifier || !password) {
+            return res.status(400).json({ error: 'Please provide username/email and password' });
         }
 
-        const user = await User.findOne({ username: username.toLowerCase() });
-        if (!user) return res.status(401).json({ error: 'Invalid username or password' });
+        // Find user by either username or email
+        const user = await User.findOne({ 
+            $or: [
+                { username: identifier.toLowerCase() },
+                { email: identifier.toLowerCase() }
+            ]
+        });
+        
+        if (!user) return res.status(401).json({ error: 'Invalid username/email or password' });
 
         const isMatch = await user.comparePassword(password);
-        if (!isMatch) return res.status(401).json({ error: 'Invalid username or password' });
+        if (!isMatch) return res.status(401).json({ error: 'Invalid username/email or password' });
 
         // Get current device ID
         const userAgent = req.headers['user-agent'] || 'Unknown';
@@ -317,7 +327,6 @@ router.post('/login', async (req, res) => {
                     isRead: false
                 });
                 
-                // Optional: Send email notification about new device login
                 console.log(`📧 New device login notification sent to ${user.email}`);
             }
         }
@@ -332,7 +341,7 @@ router.post('/login', async (req, res) => {
             averageScore = Math.round(sumOfPercentages / user.scores.length);
         }
 
-        // Generate new session token (invalidates old session)
+        // Generate new session token (invalidates old session - single device only)
         const newSessionToken = crypto.randomBytes(32).toString('hex');
         
         // Update device info
@@ -753,15 +762,27 @@ router.get('/me', protect, async (req, res) => {
     }
 });
 
-// ==================== FORGOT PASSWORD ====================
+// ==================== FORGOT PASSWORD (Supports Username or Email) ====================
 router.post('/forgot-password', async (req, res) => {
     try {
-        const { username, securityQuestion, securityAnswer } = req.body;
-        if (!username || !securityQuestion || !securityAnswer) {
+        const { username, email, securityQuestion, securityAnswer } = req.body;
+        
+        // Support both username and email
+        const identifier = username || email;
+        
+        if (!identifier || !securityQuestion || !securityAnswer) {
             return res.status(400).json({ error: 'Please provide all required fields' });
         }
 
-        const user = await User.findOne({ username: username.toLowerCase(), securityQuestion });
+        // Find user by either username or email
+        const user = await User.findOne({ 
+            $or: [
+                { username: identifier.toLowerCase() },
+                { email: identifier.toLowerCase() }
+            ],
+            securityQuestion: securityQuestion
+        });
+        
         if (!user) return res.status(400).json({ error: 'No account found with these details' });
 
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
@@ -777,13 +798,23 @@ router.post('/forgot-password', async (req, res) => {
 // ==================== RESET PASSWORD ====================
 router.post('/reset-password', async (req, res) => {
     try {
-        const { username, securityQuestion, securityAnswer, newPassword } = req.body;
-        if (!username || !securityQuestion || !securityAnswer || !newPassword) {
+        const { username, email, securityQuestion, securityAnswer, newPassword } = req.body;
+        
+        const identifier = username || email;
+        
+        if (!identifier || !securityQuestion || !securityAnswer || !newPassword) {
             return res.status(400).json({ error: 'All fields are required' });
         }
         if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
-        const user = await User.findOne({ username: username.toLowerCase(), securityQuestion });
+        const user = await User.findOne({ 
+            $or: [
+                { username: identifier.toLowerCase() },
+                { email: identifier.toLowerCase() }
+            ],
+            securityQuestion: securityQuestion
+        });
+        
         if (!user) return res.status(400).json({ error: 'Information does not match our records' });
 
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
