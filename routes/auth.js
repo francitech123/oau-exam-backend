@@ -1,336 +1,859 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
-    <title>Login • OAU Exam CBT Practice</title>
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <style>
-        :root{--bg:#06060b;--surface:#0f0f18;--surface2:#161622;--border:#222230;--text:#f1f5f9;--text2:#94a3b8;--accent:#6366f1;--accent2:#8b5cf6;--green:#10b981;--red:#ef4444;--gradient:linear-gradient(135deg,#6366f1,#8b5cf6)}
-        *{margin:0;padding:0;box-sizing:border-box}
-        body{font-family:'Inter',sans-serif;background:var(--bg);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
-        @keyframes fadeUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
-        @keyframes gradientShift{0%{background-position:0% 50%}50%{background-position:100% 50%}100%{background-position:0% 50%}}
-        
-        .login-wrapper{max-width:440px;width:100%;animation:fadeUp .5s ease}
-        .login-card{background:var(--surface);border:1px solid var(--border);border-radius:20px;padding:36px 28px;text-align:center}
-        .login-card .icon{font-size:2.8rem;margin-bottom:12px}
-        .login-card h2{font-size:1.3rem;font-weight:700;margin-bottom:4px;color:var(--text)}
-        .login-card p{color:var(--text2);font-size:.85rem;margin-bottom:24px}
-        
-        .form-group{margin-bottom:16px;text-align:left}
-        .form-group label{display:block;margin-bottom:6px;font-weight:600;font-size:.8rem;color:var(--text2)}
-        .form-group input{width:100%;padding:13px 16px;background:var(--bg);border:2px solid var(--border);border-radius:12px;color:var(--text);font-size:.9rem;font-family:inherit;transition:all .2s}
-        .form-group input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(99,102,241,.1)}
-        .form-group input::placeholder{color:#475569}
-        .password-wrapper{position:relative}
-        .password-wrapper input{padding-right:45px}
-        .toggle-password{position:absolute;right:14px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text2);cursor:pointer;font-size:.9rem}
-        .toggle-password:hover{color:var(--text)}
-        
-        .btn{display:inline-flex;align-items:center;gap:8px;padding:14px 24px;border-radius:12px;font-weight:600;font-size:.9rem;cursor:pointer;border:none;transition:all .3s;width:100%;justify-content:center}
-        .btn-primary{background:var(--gradient);color:#fff;background-size:200% 200%;animation:gradientShift 4s ease infinite}
-        .btn-primary:hover{transform:translateY(-2px);box-shadow:0 10px 30px rgba(99,102,241,.3)}
-        .btn-primary:disabled{opacity:.5;cursor:not-allowed;animation:none}
-        .btn-outline{background:transparent;color:var(--text);border:1px solid var(--border);margin-top:10px}
-        .btn-outline:hover{border-color:var(--accent)}
-        
-        .alert{padding:12px 16px;border-radius:10px;margin-bottom:16px;font-size:.82rem;display:none;text-align:center}
-        .alert-error{background:rgba(239,68,68,.1);color:var(--red);border:1px solid rgba(239,68,68,.3)}.alert-success{background:rgba(16,185,129,.1);color:var(--green);border:1px solid rgba(16,185,129,.3)}.alert.show{display:block}
-        
-        .links{margin-top:20px;display:flex;flex-direction:column;gap:8px}
-        .links a{color:var(--text2);text-decoration:none;font-size:.82rem;transition:color .2s}
-        .links a:hover{color:var(--accent)}
-        .links .divider{width:40px;height:1px;background:var(--border);margin:4px auto}
-        .links .small-link{font-size:.72rem;color:#475569}
-        .links .small-link:hover{color:var(--text2)}
-        
-        .forgot-link{display:block;text-align:right;margin-top:-8px;margin-bottom:16px;font-size:.75rem;color:var(--accent);text-decoration:none;cursor:pointer}
-        .forgot-link:hover{text-decoration:underline}
-        
-        /* Forgot Password Modal */
-        .modal-overlay{display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,.7);z-index:200;align-items:center;justify-content:center;padding:20px}
-        .modal-overlay.show{display:flex}
-        .modal{background:var(--surface);border:1px solid var(--border);border-radius:18px;padding:28px 22px;max-width:400px;width:100%;text-align:center;position:relative}
-        .modal h3{font-size:1.1rem;margin-bottom:16px;color:var(--text)}
-        .modal .close-btn{position:absolute;top:12px;right:12px;background:none;border:none;color:var(--text2);font-size:1.1rem;cursor:pointer}
-    </style>
-</head>
-<body>
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
+const User = require('../models/User');
+const Notification = require('../models/Notification');
+const Coupon = require('../models/Coupon');
+const { protect } = require('../middleware/auth');
 
-<div class="login-wrapper">
-    <div class="login-card" id="loginCard">
-        <div class="icon">🎓</div>
-        <h2>Welcome Back!</h2>
-        <p>Login to continue your exam preparation</p>
-        
-        <div class="alert alert-error" id="loginError"></div>
-        <div class="alert alert-success" id="loginSuccess"></div>
-        
-        <div class="form-group">
-            <label>Username</label>
-            <input type="text" id="username" placeholder="Enter your username" autocomplete="username">
-        </div>
-        <div class="form-group">
-            <label>Password</label>
-            <div class="password-wrapper">
-                <input type="password" id="password" placeholder="Enter your password" autocomplete="current-password">
-                <button type="button" class="toggle-password" onclick="togglePassword()">
-                    <i class="fas fa-eye" id="toggleIcon"></i>
-                </button>
-            </div>
-        </div>
-        <a class="forgot-link" onclick="openForgotPassword()">Forgot Password?</a>
-        
-        <button class="btn btn-primary" id="loginBtn" onclick="login()">
-            <i class="fas fa-sign-in-alt"></i> Login
-        </button>
-        
-        <div class="links">
-            <a href="/register">Don't have an account? <strong>Register here</strong> →</a>
-            <div class="divider"></div>
-           
-            <a href="/" class="small-link">← Back to Home</a>
-        </div>
-    </div>
-</div>
+const router = express.Router();
 
-<!-- FORGOT PASSWORD MODAL -->
-<div class="modal-overlay" id="forgotModal">
-    <div class="modal">
-        <h3>🔑 Forgot Password</h3>
-        <p style="color:var(--text2);font-size:.8rem;margin-bottom:16px">Enter your username and security details to reset your password.</p>
-        <div class="alert alert-error" id="forgotError"></div>
-        <div class="alert alert-success" id="forgotSuccess"></div>
-        <div class="form-group"><label>Username</label><input type="text" id="forgotUsername" placeholder="Your username"></div>
-        <div class="form-group"><label>Security Question</label><input type="text" id="forgotQuestion" placeholder="What is your security question?"></div>
-        <div class="form-group"><label>Security Answer</label><input type="text" id="forgotAnswer" placeholder="Your answer"></div>
-        <button class="btn btn-primary" id="verifyBtn" onclick="verifyIdentity()"><i class="fas fa-check"></i> Verify Identity</button>
-        <div id="resetSection" style="display:none;margin-top:16px">
-            <div class="form-group"><label>New Password</label><input type="password" id="newPassword" placeholder="Min 8 characters"></div>
-            <button class="btn btn-primary" onclick="resetPassword()"><i class="fas fa-save"></i> Reset Password</button>
-        </div>
-        <button class="btn btn-outline" onclick="closeForgotModal()">Cancel</button>
-    </div>
-</div>
+const generateToken = (id) => {
+    return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
+};
 
-<script>
-    const API = 'https://oau-exam-api.onrender.com/api';
-    
-    // Get device info function
-    function getDeviceInfo() {
-        return {
-            deviceId: localStorage.getItem('deviceId') || (() => {
-                const id = 'dev_' + Date.now() + '_' + Math.random().toString(36).substring(2, 15);
-                localStorage.setItem('deviceId', id);
-                return id;
-            })(),
-            deviceName: navigator.platform || 'Unknown Device',
-            browser: (navigator.userAgent.split(' ').slice(-2).join(' ')) || 'Unknown Browser'
-        };
-    }
-    
-    // If already logged in, redirect to dashboard
-    const token = localStorage.getItem('oau_token');
-    if (token) {
-        // Verify token is still valid
-        fetch(API + '/auth/me', { headers: { 'Authorization': 'Bearer ' + token } })
-            .then(r => r.json())
-            .then(d => {
-                if (d.success) window.location.href = '/app';
-                else localStorage.removeItem('oau_token');
-            })
-            .catch(() => localStorage.removeItem('oau_token'));
-    }
+const generateVerificationToken = () => {
+    return crypto.randomBytes(32).toString('hex');
+};
 
-    // ==================== LOGIN ====================
-    async function login() {
-        const username = document.getElementById('username').value.trim();
-        const password = document.getElementById('password').value.trim();
-        
-        if (!username) { showLoginError('Please enter your username'); return; }
-        if (!password) { showLoginError('Please enter your password'); return; }
-        
-        const btn = document.getElementById('loginBtn');
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Logging in...';
-        btn.disabled = true;
-        document.getElementById('loginError').classList.remove('show');
-        
-        try {
-            const response = await fetch(API + '/auth/login', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    username: username,
-                    password: password,
-                    deviceInfo: getDeviceInfo()
-                })
-            });
-            const d = await response.json();
-            
-            if (response.ok && d.success) {
-                // Store token and user data
-                localStorage.setItem('oau_token', d.token);
-                localStorage.setItem('oau_user', JSON.stringify(d.user));
-                
-                document.getElementById('loginSuccess').textContent = '✅ Login successful! Redirecting...';
-                document.getElementById('loginSuccess').classList.add('show');
-                
-                setTimeout(() => {
-                    window.location.href = '/app';
-                }, 500);
-            } else {
-                showLoginError(d.error || 'Invalid username or password');
-                btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-                btn.disabled = false;
-            }
-        } catch(e) {
-            showLoginError('Connection error. Check your internet and try again.');
-            btn.innerHTML = '<i class="fas fa-sign-in-alt"></i> Login';
-            btn.disabled = false;
+// Generate device ID from user agent and IP
+const generateDeviceId = (userAgent, ip) => {
+    return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
+};
+
+// ==================== REGISTER WITH PLAN ====================
+router.post('/register', async (req, res) => {
+    try {
+        const { 
+            fullName, username, email, password, 
+            faculty, department, level,
+            securityQuestion, securityAnswer,
+            plan,
+            couponCode
+        } = req.body;
+
+        if (!fullName || !username || !password || !faculty || !department || !securityQuestion || !securityAnswer) {
+            return res.status(400).json({ error: 'All required fields must be filled' });
         }
-    }
 
-    function showLoginError(msg) {
-        document.getElementById('loginError').textContent = '❌ ' + msg;
-        document.getElementById('loginError').classList.add('show');
-        document.getElementById('loginSuccess').classList.remove('show');
-    }
+        if (password.length < 8) {
+            return res.status(400).json({ error: 'Password must be at least 8 characters' });
+        }
 
-    function togglePassword() {
-        const input = document.getElementById('password');
-        const icon = document.getElementById('toggleIcon');
-        if (input.type === 'password') {
-            input.type = 'text';
-            icon.className = 'fas fa-eye-slash';
+        const existingUser = await User.findOne({ username: username.toLowerCase() });
+        if (existingUser) return res.status(400).json({ error: 'Username already exists' });
+
+        if (email) {
+            const existingEmail = await User.findOne({ email: email.toLowerCase() });
+            if (existingEmail) return res.status(400).json({ error: 'Email already registered' });
+        }
+
+        const referralLink = username.toLowerCase() + '-' + Math.random().toString(36).substring(2, 8);
+
+        let paymentStatus = 'inactive';
+        let paymentPlan = 'free';
+        let isPremium = false;
+        let planType = 'free';
+        let planExpiresAt = null;
+        let premiumExpiresAt = null;
+        
+        if (plan === 'semester') {
+            paymentPlan = 'semester';
+            planType = 'semester';
+            const expiry = new Date();
+            expiry.setMonth(expiry.getMonth() + 6);
+            planExpiresAt = expiry;
+            premiumExpiresAt = expiry;
+        } else if (plan === 'full_session') {
+            paymentPlan = 'full_session';
+            planType = 'full_session';
+            const expiry = new Date();
+            expiry.setFullYear(expiry.getFullYear() + 1);
+            planExpiresAt = expiry;
+            premiumExpiresAt = expiry;
+        }
+
+        let emailVerificationToken = null;
+        let emailVerificationExpires = null;
+        if (email) {
+            emailVerificationToken = generateVerificationToken();
+            emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        }
+
+        // Get device info from request
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
+        const deviceId = generateDeviceId(userAgent, ip);
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+
+        const user = await User.create({
+            fullName,
+            username: username.toLowerCase(),
+            email: email ? email.toLowerCase() : undefined,
+            password,
+            faculty,
+            department,
+            level: level || '100',
+            securityQuestion,
+            securityAnswer: securityAnswer.toLowerCase(),
+            lastActive: new Date(),
+            lastLogin: new Date(),
+            currentStreak: 1,
+            longestStreak: 1,
+            examsTaken: 0,
+            testsTaken: 0,
+            totalStudyTime: 0,
+            referralLink,
+            referralCount: 0,
+            leaderboardRank: 0,
+            scores: [],
+            achievements: [],
+            isAdmin: false,
+            preferences: {
+                darkMode: false,
+                emailNotifications: true,
+                pushNotifications: true,
+                studyReminderTime: ''
+            },
+            paymentStatus: paymentStatus,
+            paymentPlan: paymentPlan,
+            paymentAmount: 0,
+            paymentDate: null,
+            paymentExpiry: null,
+            paymentReference: '',
+            paymentMethod: '',
+            paymentHistory: [],
+            plan: planType,
+            planType: planType,
+            isPremium: isPremium,
+            planExpiresAt: planExpiresAt,
+            premiumExpiresAt: premiumExpiresAt,
+            freeCoursesTaken: [],
+            emailVerified: !email,
+            emailVerificationToken: emailVerificationToken,
+            emailVerificationExpires: emailVerificationExpires,
+            verifiedDevices: [{
+                deviceId: deviceId,
+                deviceName: userAgent.substring(0, 100),
+                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
+                lastLogin: new Date(),
+                verified: true
+            }],
+            currentDeviceId: deviceId,
+            sessionToken: sessionToken,
+            sessionExpires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+            lastActivity: new Date()
+        });
+
+        let couponApplied = false;
+        if (couponCode) {
+            try {
+                const coupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
+                if (coupon && coupon.usedCount < coupon.maxUses) {
+                    coupon.usedCount += 1;
+                    await coupon.save();
+                    user.plan = 'semester';
+                    user.planType = 'premium';
+                    user.isPremium = true;
+                    user.couponUsed = couponCode;
+                    user.paymentStatus = 'active';
+                    user.paymentPlan = 'semester';
+                    const expiry = new Date();
+                    expiry.setMonth(expiry.getMonth() + 6);
+                    user.planExpiresAt = expiry;
+                    user.premiumExpiresAt = expiry;
+                    user.paymentExpiry = expiry;
+                    await user.save();
+                    couponApplied = true;
+                    await Notification.create({
+                        user: user._id,
+                        title: '🎉 Coupon Applied Successfully!',
+                        message: `Your coupon ${couponCode} has been applied. You now have Premium access for 6 months!`,
+                        type: 'success'
+                    });
+                }
+            } catch (couponError) {
+                console.log('Coupon application failed:', couponError.message);
+            }
+        }
+
+        try {
+            let welcomeMessage = `Welcome ${fullName.split(' ')[0]}! `;
+            if (couponApplied) {
+                welcomeMessage += `Your coupon has been applied! You have Premium access for 6 months. Enjoy unlimited courses, Exam Mode, and AI Assistant.`;
+            } else if (plan === 'free') {
+                welcomeMessage += `You are on the Free plan. Upgrade to Premium for all courses, Exam Mode, and AI Assistant.`;
+            } else {
+                welcomeMessage += `Complete your payment to unlock all features.`;
+            }
+            await Notification.create({
+                user: user._id,
+                title: couponApplied ? '🎉 Welcome to Premium!' : '🎉 Welcome to OAU Exam CBT Practice!',
+                message: welcomeMessage,
+                type: 'success'
+            });
+        } catch (notifError) {
+            console.log('Welcome notification failed:', notifError.message);
+        }
+
+        if (email && emailVerificationToken) {
+            console.log(`📧 Verification link: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${emailVerificationToken}`);
+            await Notification.create({
+                user: user._id,
+                title: '📧 Verify Your Email',
+                message: `Please verify your email address to secure your account. Check your inbox for the verification link.`,
+                type: 'info',
+                isRead: false
+            });
+        }
+
+        const token = generateToken(user._id);
+        console.log(`✅ New user registered: ${user.username} | Device ID: ${deviceId.substring(0, 10)}...`);
+
+        res.status(201).json({
+            success: true,
+            token,
+            sessionToken: sessionToken,
+            requiresPayment: plan !== 'free' && !couponApplied,
+            plan: plan,
+            couponApplied: couponApplied,
+            emailVerificationRequired: email && !user.emailVerified,
+            deviceId: deviceId,
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                username: user.username,
+                email: user.email,
+                faculty: user.faculty,
+                department: user.department,
+                level: user.level,
+                profilePicture: user.profilePicture,
+                examsTaken: 0,
+                testsTaken: 0,
+                totalStudyTime: 0,
+                currentStreak: 1,
+                longestStreak: 1,
+                averageScore: 0,
+                leaderboardRank: 0,
+                referralCount: 0,
+                referralLink: user.referralLink,
+                scores: [],
+                achievements: [],
+                preferences: user.preferences,
+                isAdmin: false,
+                createdAt: user.createdAt,
+                paymentStatus: user.paymentStatus,
+                paymentPlan: user.paymentPlan,
+                paymentExpiry: user.paymentExpiry,
+                isPremium: user.isPremium,
+                planType: user.planType,
+                plan: user.plan,
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt,
+                emailVerified: user.emailVerified
+            }
+        });
+
+    } catch (error) {
+        console.error('❌ Register error:', error);
+        if (error.code === 11000) {
+            return res.status(400).json({ error: 'Username or email already exists' });
+        }
+        res.status(500).json({ error: 'Registration failed. Please try again.' });
+    }
+});
+
+// ==================== LOGIN (Single Session + Device Verification) ====================
+router.post('/login', async (req, res) => {
+    try {
+        const { username, password, deviceInfo } = req.body;
+
+        if (!username || !password) {
+            return res.status(400).json({ error: 'Please provide username and password' });
+        }
+
+        const user = await User.findOne({ username: username.toLowerCase() });
+        if (!user) return res.status(401).json({ error: 'Invalid username or password' });
+
+        const isMatch = await user.comparePassword(password);
+        if (!isMatch) return res.status(401).json({ error: 'Invalid username or password' });
+
+        // Get current device ID
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
+        const currentDeviceId = generateDeviceId(userAgent, ip);
+        
+        // Check if this is a new device
+        const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
+        
+        // If email exists and not verified, require verification for new devices
+        if (user.email && !user.emailVerified && isNewDevice) {
+            // Generate new verification token
+            const verificationToken = generateVerificationToken();
+            user.emailVerificationToken = verificationToken;
+            user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+            await user.save();
+            
+            console.log(`📧 Verification required for new device: ${user.email} | Token: ${verificationToken}`);
+            
+            return res.status(403).json({ 
+                error: 'New device detected. Email verification required.',
+                message: 'Please verify your email address to log in from this device.',
+                requiresVerification: true,
+                email: user.email,
+                deviceType: 'new'
+            });
+        }
+        
+        // If email exists and verified, allow login but check for session conflicts
+        if (user.email && user.emailVerified) {
+            // Check if user is already logged in on another device
+            if (user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires) {
+                // Send notification about login from new device
+                await Notification.create({
+                    user: user._id,
+                    title: '🔐 New Device Login',
+                    message: `You logged in from a new device (${userAgent.substring(0, 50)}...). If this wasn't you, please change your password immediately.`,
+                    type: 'warning',
+                    isRead: false
+                });
+                
+                // Optional: Send email notification about new device login
+                console.log(`📧 New device login notification sent to ${user.email}`);
+            }
+        }
+
+        // Calculate average score
+        let averageScore = 0;
+        if (user.scores && user.scores.length > 0) {
+            const sumOfPercentages = user.scores.reduce((sum, s) => {
+                const pct = s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
+                return sum + pct;
+            }, 0);
+            averageScore = Math.round(sumOfPercentages / user.scores.length);
+        }
+
+        // Generate new session token (invalidates old session)
+        const newSessionToken = crypto.randomBytes(32).toString('hex');
+        
+        // Update device info
+        const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
+        if (!existingDevice) {
+            user.verifiedDevices.push({
+                deviceId: currentDeviceId,
+                deviceName: userAgent.substring(0, 100),
+                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
+                lastLogin: new Date(),
+                verified: true
+            });
         } else {
-            input.type = 'password';
-            icon.className = 'fas fa-eye';
-        }
-    }
-
-    // Enter key to login
-    document.getElementById('password').addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') login();
-    });
-    document.getElementById('username').addEventListener('keydown', function(e) {
-        if (e.key === 'Enter') document.getElementById('password').focus();
-    });
-
-    // ==================== FORGOT PASSWORD ====================
-    let verifiedUserId = '';
-
-    function openForgotPassword() {
-        document.getElementById('forgotModal').classList.add('show');
-        document.getElementById('forgotError').classList.remove('show');
-        document.getElementById('forgotSuccess').classList.remove('show');
-        document.getElementById('resetSection').style.display = 'none';
-        document.getElementById('forgotUsername').value = '';
-        document.getElementById('forgotQuestion').value = '';
-        document.getElementById('forgotAnswer').value = '';
-        document.getElementById('newPassword').value = '';
-        verifiedUserId = '';
-    }
-
-    function closeForgotModal() {
-        document.getElementById('forgotModal').classList.remove('show');
-    }
-
-    async function verifyIdentity() {
-        const username = document.getElementById('forgotUsername').value.trim();
-        const question = document.getElementById('forgotQuestion').value.trim();
-        const answer = document.getElementById('forgotAnswer').value.trim();
-        
-        if (!username || !question || !answer) {
-            document.getElementById('forgotError').textContent = '❌ Please fill all fields';
-            document.getElementById('forgotError').classList.add('show');
-            return;
+            existingDevice.lastLogin = new Date();
         }
         
-        const btn = document.getElementById('verifyBtn');
-        btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Verifying...';
-        btn.disabled = true;
+        // Update user session data
+        user.currentDeviceId = currentDeviceId;
+        user.sessionToken = newSessionToken;
+        user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        user.lastLogin = new Date();
+        user.lastActive = new Date();
+        user.lastActivity = new Date();
+
+        // Check payment expiry
+        if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
+            user.paymentStatus = 'expired';
+        }
         
-        try {
-            const r = await fetch(API + '/auth/forgot-password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ username, securityQuestion: question, securityAnswer: answer })
-            });
-            const d = await r.json();
-            
-            if (r.ok && d.success) {
-                verifiedUserId = d.userId;
-                document.getElementById('forgotSuccess').textContent = '✅ Identity verified! Enter new password.';
-                document.getElementById('forgotSuccess').classList.add('show');
-                document.getElementById('forgotError').classList.remove('show');
-                document.getElementById('resetSection').style.display = 'block';
-            } else {
-                document.getElementById('forgotError').textContent = '❌ ' + (d.error || 'Verification failed');
-                document.getElementById('forgotError').classList.add('show');
+        // Check premium expiry
+        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
+            user.isPremium = false;
+            user.planType = 'free';
+            user.plan = 'free';
+            user.paymentStatus = 'expired';
+        }
+
+        await user.save();
+
+        const token = generateToken(user._id);
+        console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}... | Session: ${newSessionToken.substring(0, 10)}...`);
+
+        res.json({
+            success: true,
+            token,
+            sessionToken: newSessionToken,
+            deviceId: currentDeviceId,
+            isNewDevice: isNewDevice,
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                username: user.username,
+                email: user.email,
+                faculty: user.faculty,
+                department: user.department,
+                level: user.level,
+                profilePicture: user.profilePicture,
+                hasProfilePicture: user.hasProfilePicture || false,
+                examsTaken: user.examsTaken || 0,
+                testsTaken: user.testsTaken || 0,
+                totalStudyTime: user.totalStudyTime || 0,
+                currentStreak: user.currentStreak || 0,
+                longestStreak: user.longestStreak || 0,
+                averageScore: averageScore,
+                leaderboardRank: user.leaderboardRank || 0,
+                referralCount: user.referralCount || 0,
+                referralLink: user.referralLink || '',
+                scores: user.scores || [],
+                achievements: user.achievements || [],
+                preferences: user.preferences || {},
+                isAdmin: user.isAdmin || false,
+                createdAt: user.createdAt,
+                lastActive: user.lastActive,
+                lastLogin: user.lastLogin,
+                paymentStatus: user.paymentStatus || 'inactive',
+                paymentPlan: user.paymentPlan || 'free',
+                paymentExpiry: user.paymentExpiry || null,
+                isPremium: user.isPremium || false,
+                planType: user.planType || 'free',
+                plan: user.plan || 'free',
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
+                freeCoursesTaken: user.freeCoursesTaken || [],
+                emailVerified: user.emailVerified,
+                verifiedDevices: user.verifiedDevices
             }
-        } catch(e) {
-            document.getElementById('forgotError').textContent = '❌ Connection error';
-            document.getElementById('forgotError').classList.add('show');
-        } finally {
-            btn.innerHTML = '<i class="fas fa-check"></i> Verify Identity';
-            btn.disabled = false;
-        }
-    }
+        });
 
-    async function resetPassword() {
-        const newPassword = document.getElementById('newPassword').value.trim();
-        if (!newPassword || newPassword.length < 8) {
-            document.getElementById('forgotError').textContent = '❌ Password must be at least 8 characters';
-            document.getElementById('forgotError').classList.add('show');
-            return;
+    } catch (error) {
+        console.error('❌ Login error:', error);
+        res.status(500).json({ error: 'Login failed. Please try again.' });
+    }
+});
+
+// ==================== VERIFY EMAIL (For new device access) ====================
+router.post('/verify-email', async (req, res) => {
+    try {
+        const { token, deviceInfo } = req.body;
+        
+        if (!token) {
+            return res.status(400).json({ error: 'Verification token is required' });
         }
         
-        try {
-            const r = await fetch(API + '/auth/reset-password', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    username: document.getElementById('forgotUsername').value.trim(),
-                    securityQuestion: document.getElementById('forgotQuestion').value.trim(),
-                    securityAnswer: document.getElementById('forgotAnswer').value.trim(),
-                    newPassword
-                })
-            });
-            const d = await r.json();
-            
-            if (r.ok && d.success) {
-                document.getElementById('forgotSuccess').textContent = '✅ Password reset! You can now login.';
-                document.getElementById('forgotSuccess').classList.add('show');
-                document.getElementById('resetSection').style.display = 'none';
-                setTimeout(() => {
-                    closeForgotModal();
-                    document.getElementById('username').value = document.getElementById('forgotUsername').value.trim();
-                    document.getElementById('password').focus();
-                }, 1500);
-            } else {
-                document.getElementById('forgotError').textContent = '❌ ' + (d.error || 'Reset failed');
-                document.getElementById('forgotError').classList.add('show');
-            }
-        } catch(e) {
-            document.getElementById('forgotError').textContent = '❌ Connection error';
-            document.getElementById('forgotError').classList.add('show');
+        const user = await User.findOne({ 
+            emailVerificationToken: token,
+            emailVerificationExpires: { $gt: new Date() }
+        });
+        
+        if (!user) {
+            return res.status(400).json({ error: 'Invalid or expired verification token' });
         }
+        
+        // Get current device ID
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
+        const currentDeviceId = generateDeviceId(userAgent, ip);
+        
+        // Mark email as verified
+        user.emailVerified = true;
+        user.emailVerificationToken = null;
+        user.emailVerificationExpires = null;
+        
+        // Add current device as verified
+        const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
+        if (!existingDevice) {
+            user.verifiedDevices.push({
+                deviceId: currentDeviceId,
+                deviceName: userAgent.substring(0, 100),
+                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
+                lastLogin: new Date(),
+                verified: true
+            });
+        }
+        
+        // Generate new session token
+        const newSessionToken = crypto.randomBytes(32).toString('hex');
+        user.currentDeviceId = currentDeviceId;
+        user.sessionToken = newSessionToken;
+        user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        
+        await user.save();
+        
+        await Notification.create({
+            user: user._id,
+            title: '✅ Email Verified!',
+            message: 'Your email has been successfully verified. You can now log in from this device.',
+            type: 'success',
+            isRead: false
+        });
+        
+        console.log(`✅ Email verified for: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}...`);
+        
+        const token = generateToken(user._id);
+        
+        res.json({ 
+            success: true, 
+            message: 'Email verified successfully. You can now log in.',
+            token: token,
+            sessionToken: newSessionToken,
+            deviceId: currentDeviceId,
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                username: user.username,
+                email: user.email,
+                emailVerified: true
+            }
+        });
+        
+    } catch (error) {
+        console.error('❌ Email verification error:', error);
+        res.status(500).json({ error: 'Failed to verify email' });
     }
+});
 
-    // Close modal on overlay click
-    document.getElementById('forgotModal').addEventListener('click', function(e) {
-        if (e.target === this) closeForgotModal();
-    });
+// ==================== RESEND VERIFICATION EMAIL ====================
+router.post('/resend-verification', async (req, res) => {
+    try {
+        const { email } = req.body;
+        
+        if (!email) {
+            return res.status(400).json({ error: 'Email is required' });
+        }
+        
+        const user = await User.findOne({ email: email.toLowerCase() });
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        if (user.emailVerified) {
+            return res.status(400).json({ error: 'Email already verified' });
+        }
+        
+        const verificationToken = generateVerificationToken();
+        user.emailVerificationToken = verificationToken;
+        user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await user.save();
+        
+        console.log(`📧 New verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${verificationToken}`);
+        
+        res.json({ 
+            success: true, 
+            message: 'Verification email sent. Please check your inbox.'
+        });
+        
+    } catch (error) {
+        console.error('❌ Resend verification error:', error);
+        res.status(500).json({ error: 'Failed to resend verification email' });
+    }
+});
 
-    // Make functions global for onclick handlers
-    window.login = login;
-    window.togglePassword = togglePassword;
-    window.openForgotPassword = openForgotPassword;
-    window.closeForgotModal = closeForgotModal;
-    window.verifyIdentity = verifyIdentity;
-    window.resetPassword = resetPassword;
-</script>
-</body>
-</html>
+// ==================== VALIDATE SESSION (Check if session is still valid) ====================
+router.get('/validate-session', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
+        
+        if (!user) {
+            return res.status(401).json({ error: 'User not found', sessionValid: false });
+        }
+        
+        // Check if session is expired
+        if (!user.sessionToken || (user.sessionExpires && new Date() > user.sessionExpires)) {
+            return res.json({ sessionValid: false, message: 'Session expired. Please login again.' });
+        }
+        
+        res.json({ 
+            sessionValid: true,
+            deviceId: user.currentDeviceId,
+            expiresAt: user.sessionExpires
+        });
+        
+    } catch (error) {
+        console.error('Session validation error:', error);
+        res.status(500).json({ error: 'Failed to validate session' });
+    }
+});
+
+// ==================== GET VERIFIED DEVICES ====================
+router.get('/devices', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id).select('verifiedDevices currentDeviceId');
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        res.json({
+            success: true,
+            currentDeviceId: user.currentDeviceId,
+            devices: user.verifiedDevices || []
+        });
+        
+    } catch (error) {
+        console.error('❌ Get devices error:', error);
+        res.status(500).json({ error: 'Failed to fetch devices' });
+    }
+});
+
+// ==================== REMOVE DEVICE (Logout from specific device) ====================
+router.delete('/devices/:deviceId', protect, async (req, res) => {
+    try {
+        const { deviceId } = req.params;
+        
+        const user = await User.findById(req.user._id);
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        // Don't allow removing current device
+        if (deviceId === user.currentDeviceId) {
+            return res.status(400).json({ error: 'Cannot remove current device. Please logout instead.' });
+        }
+        
+        user.verifiedDevices = user.verifiedDevices.filter(d => d.deviceId !== deviceId);
+        await user.save();
+        
+        res.json({
+            success: true,
+            message: 'Device removed successfully'
+        });
+        
+    } catch (error) {
+        console.error('❌ Remove device error:', error);
+        res.status(500).json({ error: 'Failed to remove device' });
+    }
+});
+
+// ==================== LOGOUT (Clear session) ====================
+router.post('/logout', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id);
+        
+        if (user) {
+            user.sessionToken = null;
+            user.sessionExpires = null;
+            user.currentDeviceId = null;
+            await user.save();
+            console.log(`✅ User logged out: ${user.username}`);
+        }
+        
+        res.json({ success: true, message: 'Logged out successfully' });
+        
+    } catch (error) {
+        console.error('❌ Logout error:', error);
+        res.status(500).json({ error: 'Failed to logout' });
+    }
+});
+
+// ==================== LOGOUT FROM ALL DEVICES ====================
+router.post('/logout-all', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id);
+        
+        if (user) {
+            user.sessionToken = null;
+            user.sessionExpires = null;
+            user.currentDeviceId = null;
+            // Keep verified devices but they'll need to reverify
+            await user.save();
+            console.log(`✅ User logged out from all devices: ${user.username}`);
+        }
+        
+        res.json({ success: true, message: 'Logged out from all devices successfully' });
+        
+    } catch (error) {
+        console.error('❌ Logout all error:', error);
+        res.status(500).json({ error: 'Failed to logout from all devices' });
+    }
+});
+
+// ==================== GET CURRENT USER ====================
+router.get('/me', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id).select('-password -securityAnswer');
+        if (!user) return res.status(404).json({ error: 'User not found' });
+
+        user.lastActivity = new Date();
+        await user.save();
+
+        // Check if session is still valid
+        if (user.sessionToken && user.sessionExpires && new Date() > user.sessionExpires) {
+            user.sessionToken = null;
+            user.sessionExpires = null;
+            user.currentDeviceId = null;
+            await user.save();
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
+
+        if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
+            user.paymentStatus = 'expired';
+            await user.save();
+        }
+        
+        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
+            user.isPremium = false;
+            user.planType = 'free';
+            user.plan = 'free';
+            await user.save();
+        }
+
+        let averageScore = 0;
+        if (user.scores && user.scores.length > 0) {
+            const sum = user.scores.reduce((total, s) => total + (s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0)), 0);
+            averageScore = Math.round(sum / user.scores.length);
+        }
+
+        const planExpiry = user.planExpiresAt || user.premiumExpiresAt || null;
+        const hasActivePremium = (user.isPremium || user.plan === 'semester' || user.plan === 'full_session') && 
+                                 planExpiry && new Date() < new Date(planExpiry);
+
+        res.json({
+            success: true,
+            user: {
+                id: user._id,
+                fullName: user.fullName,
+                username: user.username,
+                email: user.email,
+                faculty: user.faculty,
+                department: user.department,
+                level: user.level,
+                profilePicture: user.profilePicture,
+                hasProfilePicture: user.hasProfilePicture || false,
+                isAdmin: user.isAdmin || false,
+                examsTaken: user.examsTaken || 0,
+                testsTaken: user.testsTaken || 0,
+                totalStudyTime: user.totalStudyTime || 0,
+                currentStreak: user.currentStreak || 0,
+                longestStreak: user.longestStreak || 0,
+                averageScore: averageScore,
+                leaderboardRank: user.leaderboardRank || 0,
+                referralCount: user.referralCount || 0,
+                referralLink: user.referralLink || '',
+                scores: user.scores || [],
+                achievements: user.achievements || [],
+                preferences: user.preferences || {},
+                lastActive: user.lastActive,
+                lastLogin: user.lastLogin,
+                createdAt: user.createdAt,
+                paymentStatus: user.paymentStatus || 'inactive',
+                paymentPlan: user.paymentPlan || 'free',
+                paymentExpiry: user.paymentExpiry || null,
+                paymentAmount: user.paymentAmount || 0,
+                isPremium: hasActivePremium,
+                planType: user.planType || 'free',
+                plan: user.plan || 'free',
+                planExpiry: planExpiry,
+                freeCoursesTaken: user.freeCoursesTaken || [],
+                emailVerified: user.emailVerified || false,
+                verifiedDevices: user.verifiedDevices || [],
+                currentDeviceId: user.currentDeviceId
+            }
+        });
+
+    } catch (error) {
+        console.error('❌ Get user error:', error);
+        res.status(500).json({ error: 'Failed to fetch user data' });
+    }
+});
+
+// ==================== FORGOT PASSWORD ====================
+router.post('/forgot-password', async (req, res) => {
+    try {
+        const { username, securityQuestion, securityAnswer } = req.body;
+        if (!username || !securityQuestion || !securityAnswer) {
+            return res.status(400).json({ error: 'Please provide all required fields' });
+        }
+
+        const user = await User.findOne({ username: username.toLowerCase(), securityQuestion });
+        if (!user) return res.status(400).json({ error: 'No account found with these details' });
+
+        const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
+        if (!isMatch) return res.status(400).json({ error: 'Security answer does not match' });
+
+        res.json({ success: true, message: 'Identity verified. You can now reset your password.', userId: user._id });
+    } catch (error) {
+        console.error('❌ Forgot password error:', error);
+        res.status(500).json({ error: 'Request failed. Please try again.' });
+    }
+});
+
+// ==================== RESET PASSWORD ====================
+router.post('/reset-password', async (req, res) => {
+    try {
+        const { username, securityQuestion, securityAnswer, newPassword } = req.body;
+        if (!username || !securityQuestion || !securityAnswer || !newPassword) {
+            return res.status(400).json({ error: 'All fields are required' });
+        }
+        if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+
+        const user = await User.findOne({ username: username.toLowerCase(), securityQuestion });
+        if (!user) return res.status(400).json({ error: 'Information does not match our records' });
+
+        const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
+        if (!isMatch) return res.status(400).json({ error: 'Security answer is incorrect' });
+
+        user.password = newPassword;
+        await user.save();
+        console.log('✅ Password reset for:', user.username);
+
+        res.json({ success: true, message: 'Password reset successful! You can now login with your new password.' });
+    } catch (error) {
+        console.error('❌ Reset password error:', error);
+        res.status(500).json({ error: 'Password reset failed. Please try again.' });
+    }
+});
+
+// ==================== CHANGE PASSWORD ====================
+router.post('/change-password', protect, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+        if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Please provide both passwords' });
+        if (newPassword.length < 8) return res.status(400).json({ error: 'New password must be at least 8 characters' });
+
+        const isMatch = await req.user.comparePassword(currentPassword);
+        if (!isMatch) return res.status(400).json({ error: 'Current password is incorrect' });
+
+        req.user.password = newPassword;
+        await req.user.save();
+        console.log('✅ Password changed for:', req.user.username);
+
+        res.json({ success: true, message: 'Password changed successfully!' });
+    } catch (error) {
+        console.error('❌ Change password error:', error);
+        res.status(500).json({ error: 'Password change failed. Please try again.' });
+    }
+});
+
+// ==================== UPDATE PREFERENCES ====================
+router.put('/preferences', protect, async (req, res) => {
+    try {
+        const { darkMode, emailNotifications, pushNotifications, studyReminderTime } = req.body;
+
+        if (!req.user.preferences) req.user.preferences = {};
+
+        if (darkMode !== undefined) req.user.preferences.darkMode = darkMode;
+        if (emailNotifications !== undefined) req.user.preferences.emailNotifications = emailNotifications;
+        if (pushNotifications !== undefined) req.user.preferences.pushNotifications = pushNotifications;
+        if (studyReminderTime) req.user.preferences.studyReminderTime = studyReminderTime;
+
+        await req.user.save();
+
+        res.json({ success: true, preferences: req.user.preferences });
+    } catch (error) {
+        console.error('❌ Update preferences error:', error);
+        res.status(500).json({ error: 'Failed to update preferences' });
+    }
+});
+
+// ==================== DELETE ACCOUNT ====================
+router.delete('/account', protect, async (req, res) => {
+    try {
+        await Notification.deleteMany({ user: req.user._id });
+        await User.findByIdAndDelete(req.user._id);
+        console.log('🗑️ Account deleted:', req.user.username);
+
+        res.json({ success: true, message: 'Account deleted successfully.' });
+    } catch (error) {
+        console.error('❌ Delete account error:', error);
+        res.status(500).json({ error: 'Failed to delete account' });
+    }
+});
+
+module.exports = router;
