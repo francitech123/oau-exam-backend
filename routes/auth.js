@@ -12,27 +12,15 @@ const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
 };
 
-const generateDeviceId = (userAgent, ip) => {
-    return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
-};
-
 // Generate 6-digit verification code
 const generateVerificationCode = () => {
     return Math.floor(100000 + Math.random() * 900000).toString();
 };
 
-// Store pending verifications in memory (use Redis in production)
-const pendingVerifications = new Map(); // deviceId -> { userId, code, expiresAt }
-
-// Clean up expired verifications every minute
-setInterval(() => {
-    const now = Date.now();
-    for (const [key, value] of pendingVerifications.entries()) {
-        if (value.expiresAt < now) {
-            pendingVerifications.delete(key);
-        }
-    }
-}, 60000);
+// Generate device ID from user agent and IP
+const generateDeviceId = (userAgent, ip) => {
+    return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
+};
 
 // ==================== REGISTER WITH PLAN ====================
 router.post('/register', async (req, res) => {
@@ -86,6 +74,7 @@ router.post('/register', async (req, res) => {
             premiumExpiresAt = expiry;
         }
 
+        // Get device info from request
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const deviceId = generateDeviceId(userAgent, ip);
@@ -199,7 +188,7 @@ router.post('/register', async (req, res) => {
         }
 
         const authToken = generateToken(user._id);
-        console.log(`✅ New user registered: ${user.username}`);
+        console.log(`✅ New user registered: ${user.username} | Device ID: ${deviceId.substring(0, 10)}...`);
 
         res.status(201).json({
             success: true,
@@ -251,10 +240,10 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN - Request Verification Code ====================
+// ==================== LOGIN (Supports Username OR Email) ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, email, password } = req.body;
+        const { username, email, password, deviceInfo } = req.body;
         
         const identifier = username || email;
         
@@ -274,6 +263,7 @@ router.post('/login', async (req, res) => {
         const isMatch = await user.comparePassword(password);
         if (!isMatch) return res.status(401).json({ error: 'Invalid username/email or password' });
 
+        // Get current device ID
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const currentDeviceId = generateDeviceId(userAgent, ip);
@@ -281,52 +271,44 @@ router.post('/login', async (req, res) => {
         // Check if this is a new device
         const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
         
-        // If user already has an active session on another device
+        // Check if user has an active session on another device
         const hasActiveSession = user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires;
         
-        if (hasActiveSession && isNewDevice) {
+        // If new device AND user has an active session on another device, require verification
+        if (isNewDevice && hasActiveSession) {
             // Generate verification code
             const verificationCode = generateVerificationCode();
-            const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes expiry
+            user.pendingVerificationCode = verificationCode;
+            user.pendingVerificationDeviceId = currentDeviceId;
+            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+            await user.save();
             
-            // Store pending verification
-            pendingVerifications.set(currentDeviceId, {
-                userId: user._id.toString(),
-                code: verificationCode,
-                expiresAt: expiresAt,
-                deviceInfo: { userAgent, ip }
-            });
-            
-            // Send notification to the currently logged in device
+            // Send verification code to the currently logged in device via notification
             await Notification.create({
                 user: user._id,
-                title: '🔐 New Login Attempt',
-                message: `A new device is trying to log into your account.\n\nVerification Code: ${verificationCode}\n\nThis code expires in 10 minutes. Enter this code on the new device to authorize login.\n\nIf this wasn't you, please change your password immediately.`,
+                title: '🔐 New Device Login Request',
+                message: `A new device is trying to log into your account. Use this code to verify: **${verificationCode}**\n\nCode expires in 10 minutes. If this wasn't you, please change your password immediately.`,
                 type: 'warning',
-                isRead: false,
-                metadata: {
-                    deviceName: userAgent.substring(0, 100),
-                    code: verificationCode,
-                    expiresIn: '10 minutes'
-                }
+                isRead: false
             });
             
-            console.log(`📱 Verification code ${verificationCode} sent to ${user.username}'s notifications`);
+            console.log(`📱 Verification code sent to ${user.username}'s notifications: ${verificationCode}`);
             
-            return res.status(403).json({
-                error: 'New device detected. Verification code sent to your logged in device.',
-                message: 'Please check your notifications on your currently logged in device for the verification code.',
+            return res.status(403).json({ 
+                error: 'New device detected. Verification required.',
+                message: 'A verification code has been sent to your currently logged in device. Please check your notifications and enter the code to continue.',
                 requiresVerification: true,
                 deviceId: currentDeviceId,
-                hasActiveSession: true
+                deviceName: userAgent.substring(0, 50),
+                hasActiveSession: true,
+                username: user.username
             });
         }
         
-        // No active session on other devices - allow direct login
+        // If user has NO active session (logged out everywhere), allow login directly
+        // This handles the case where user logged out and needs to log back in
         if (!hasActiveSession) {
-            // Clear any old sessions
-            user.sessionToken = null;
-            user.sessionExpires = null;
+            console.log(`✅ User has no active sessions, allowing direct login: ${user.username}`);
         }
         
         // Calculate average score
@@ -339,6 +321,7 @@ router.post('/login', async (req, res) => {
             averageScore = Math.round(sumOfPercentages / user.scores.length);
         }
 
+        // Generate new session token
         const newSessionToken = crypto.randomBytes(32).toString('hex');
         
         // Update device info
@@ -355,17 +338,23 @@ router.post('/login', async (req, res) => {
             existingDevice.lastLogin = new Date();
         }
         
+        // Update user session data
         user.currentDeviceId = currentDeviceId;
         user.sessionToken = newSessionToken;
         user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
         user.lastLogin = new Date();
         user.lastActive = new Date();
         user.lastActivity = new Date();
+        user.pendingVerificationCode = null;
+        user.pendingVerificationDeviceId = null;
+        user.pendingVerificationExpires = null;
 
+        // Check payment expiry
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
             user.paymentStatus = 'expired';
         }
         
+        // Check premium expiry
         if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
             user.isPremium = false;
             user.planType = 'free';
@@ -376,7 +365,7 @@ router.post('/login', async (req, res) => {
         await user.save();
 
         const authToken = generateToken(user._id);
-        console.log(`✅ User logged in: ${user.username} on device: ${currentDeviceId.substring(0, 10)}...`);
+        console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}... | HasActiveSession: ${hasActiveSession}`);
 
         res.json({
             success: true,
@@ -427,179 +416,151 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// ==================== VERIFY CODE AND COMPLETE LOGIN ====================
-router.post('/verify-login', async (req, res) => {
+// ==================== RESEND VERIFICATION CODE ====================
+router.post('/resend-verification-code', async (req, res) => {
     try {
-        const { deviceId, code } = req.body;
+        const { username, deviceId } = req.body;
         
-        if (!deviceId || !code) {
-            return res.status(400).json({ error: 'Device ID and verification code are required' });
+        if (!username || !deviceId) {
+            return res.status(400).json({ error: 'Username and device ID required' });
         }
         
-        const pending = pendingVerifications.get(deviceId);
+        const user = await User.findOne({ username: username.toLowerCase() });
         
-        if (!pending) {
-            return res.status(400).json({ error: 'No pending verification found. Please try logging in again.' });
-        }
-        
-        if (pending.expiresAt < Date.now()) {
-            pendingVerifications.delete(deviceId);
-            return res.status(400).json({ error: 'Verification code has expired. Please try logging in again.' });
-        }
-        
-        if (pending.code !== code) {
-            return res.status(400).json({ error: 'Invalid verification code. Please try again.' });
-        }
-        
-        // Get the user
-        const user = await User.findById(pending.userId);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
         }
         
-        // Get current device info from request
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
-        const currentDeviceId = generateDeviceId(userAgent, ip);
+        // Check if there's a pending verification for this device
+        if (user.pendingVerificationDeviceId !== deviceId) {
+            return res.status(400).json({ error: 'No pending verification for this device' });
+        }
         
-        // Invalidate the old session (logout the other device)
+        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
+            // Generate new code
+            const verificationCode = generateVerificationCode();
+            user.pendingVerificationCode = verificationCode;
+            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
+            await user.save();
+            
+            // Send new code via notification
+            await Notification.create({
+                user: user._id,
+                title: '🔐 New Verification Code',
+                message: `Your new verification code is: **${verificationCode}**\n\nCode expires in 10 minutes.`,
+                type: 'info',
+                isRead: false
+            });
+            
+            return res.json({ success: true, message: 'New verification code sent to your logged in device' });
+        }
+        
+        // Resend existing code
+        await Notification.create({
+            user: user._id,
+            title: '🔐 Verification Code (Resent)',
+            message: `Your verification code is: **${user.pendingVerificationCode}**\n\nCode expires in ${Math.ceil((user.pendingVerificationExpires - new Date()) / 60000)} minutes.`,
+            type: 'info',
+            isRead: false
+        });
+        
+        res.json({ success: true, message: 'Verification code resent to your logged in device' });
+        
+    } catch (error) {
+        console.error('❌ Resend code error:', error);
+        res.status(500).json({ error: 'Failed to resend verification code' });
+    }
+});
+
+// ==================== VERIFY DEVICE CODE ====================
+router.post('/verify-device', async (req, res) => {
+    try {
+        const { deviceId, code, username } = req.body;
+        
+        if (!deviceId || !code || !username) {
+            return res.status(400).json({ error: 'Device ID, verification code, and username are required' });
+        }
+        
+        const user = await User.findOne({ username: username.toLowerCase() });
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        // Check if verification code matches and is not expired
+        if (user.pendingVerificationCode !== code) {
+            return res.status(400).json({ error: 'Invalid verification code' });
+        }
+        
+        if (user.pendingVerificationDeviceId !== deviceId) {
+            return res.status(400).json({ error: 'Device mismatch. Please try logging in again.' });
+        }
+        
+        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
+            return res.status(400).json({ error: 'Verification code expired. Please try logging in again.' });
+        }
+        
+        // Invalidate the previous session (logout old device)
+        const oldSessionToken = user.sessionToken;
         user.sessionToken = null;
         user.sessionExpires = null;
         
-        // Create new session for this device
-        const newSessionToken = crypto.randomBytes(32).toString('hex');
+        // Clear pending verification
+        user.pendingVerificationCode = null;
+        user.pendingVerificationDeviceId = null;
+        user.pendingVerificationExpires = null;
         
-        // Update device info
-        const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
+        // Add new device to verified devices
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const existingDevice = user.verifiedDevices.find(d => d.deviceId === deviceId);
         if (!existingDevice) {
             user.verifiedDevices.push({
-                deviceId: currentDeviceId,
+                deviceId: deviceId,
                 deviceName: userAgent.substring(0, 100),
                 browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
                 lastLogin: new Date(),
                 verified: true
             });
-        } else {
-            existingDevice.lastLogin = new Date();
         }
         
-        user.currentDeviceId = currentDeviceId;
+        // Generate new session for this device
+        const newSessionToken = crypto.randomBytes(32).toString('hex');
+        user.currentDeviceId = deviceId;
         user.sessionToken = newSessionToken;
         user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        user.lastLogin = new Date();
-        user.lastActive = new Date();
-        user.lastActivity = new Date();
         
         await user.save();
         
-        // Delete the pending verification
-        pendingVerifications.delete(deviceId);
-        
-        // Send notification that a new device logged in
-        await Notification.create({
-            user: user._id,
-            title: '🔐 New Device Authorized',
-            message: `A new device has been authorized to access your account. The previous device has been logged out.\n\nDevice: ${userAgent.substring(0, 100)}`,
-            type: 'info',
-            isRead: false
-        });
+        // Send notification to old device that it was logged out (if there was an active session)
+        if (oldSessionToken) {
+            await Notification.create({
+                user: user._id,
+                title: '🔐 Logged Out From Another Device',
+                message: `Your account was logged in from a new device. You have been automatically logged out from this device. If this wasn't you, please change your password immediately.`,
+                type: 'warning',
+                isRead: false
+            });
+        }
         
         const authToken = generateToken(user._id);
-        console.log(`✅ Device verified and logged in: ${user.username}`);
         
         res.json({
             success: true,
+            message: 'Device verified successfully. Old device has been logged out.',
             token: authToken,
             sessionToken: newSessionToken,
-            deviceId: currentDeviceId,
-            message: 'Successfully verified and logged in!',
+            deviceId: deviceId,
             user: {
                 id: user._id,
                 fullName: user.fullName,
                 username: user.username,
-                email: user.email,
-                faculty: user.faculty,
-                department: user.department,
-                level: user.level,
-                profilePicture: user.profilePicture,
-                hasProfilePicture: user.hasProfilePicture || false,
-                examsTaken: user.examsTaken || 0,
-                testsTaken: user.testsTaken || 0,
-                totalStudyTime: user.totalStudyTime || 0,
-                currentStreak: user.currentStreak || 0,
-                longestStreak: user.longestStreak || 0,
-                averageScore: user.averageScore || 0,
-                leaderboardRank: user.leaderboardRank || 0,
-                referralCount: user.referralCount || 0,
-                referralLink: user.referralLink || '',
-                scores: user.scores || [],
-                achievements: user.achievements || [],
-                preferences: user.preferences || {},
-                isAdmin: user.isAdmin || false,
-                createdAt: user.createdAt,
-                lastActive: user.lastActive,
-                lastLogin: user.lastLogin,
-                paymentStatus: user.paymentStatus || 'inactive',
-                paymentPlan: user.paymentPlan || 'free',
-                paymentExpiry: user.paymentExpiry || null,
-                isPremium: user.isPremium || false,
-                planType: user.planType || 'free',
-                plan: user.plan || 'free',
-                planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
-                freeCoursesTaken: user.freeCoursesTaken || [],
-                verifiedDevices: user.verifiedDevices
+                email: user.email
             }
         });
         
     } catch (error) {
-        console.error('❌ Verification error:', error);
-        res.status(500).json({ error: 'Failed to verify login' });
-    }
-});
-
-// ==================== CHECK IF SESSION IS ACTIVE ====================
-router.get('/check-session', protect, async (req, res) => {
-    try {
-        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
-        
-        if (!user) {
-            return res.json({ active: false });
-        }
-        
-        const isActive = user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires;
-        
-        res.json({
-            active: isActive,
-            deviceId: user.currentDeviceId
-        });
-        
-    } catch (error) {
-        res.json({ active: false });
-    }
-});
-
-// ==================== VALIDATE SESSION ====================
-router.get('/validate-session', protect, async (req, res) => {
-    try {
-        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
-        
-        if (!user) {
-            return res.status(401).json({ error: 'User not found', sessionValid: false });
-        }
-        
-        if (!user.sessionToken || (user.sessionExpires && new Date() > user.sessionExpires)) {
-            return res.json({ sessionValid: false, message: 'Session expired. Please login again.' });
-        }
-        
-        res.json({ 
-            sessionValid: true,
-            deviceId: user.currentDeviceId,
-            expiresAt: user.sessionExpires
-        });
-        
-    } catch (error) {
-        console.error('Session validation error:', error);
-        res.status(500).json({ error: 'Failed to validate session' });
+        console.error('❌ Device verification error:', error);
+        res.status(500).json({ error: 'Failed to verify device' });
     }
 });
 
@@ -635,6 +596,7 @@ router.delete('/devices/:deviceId', protect, async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
         
+        // Don't allow removing current device
         if (deviceId === user.currentDeviceId) {
             return res.status(400).json({ error: 'Cannot remove current device. Please logout instead.' });
         }
@@ -653,7 +615,7 @@ router.delete('/devices/:deviceId', protect, async (req, res) => {
     }
 });
 
-// ==================== LOGOUT ====================
+// ==================== LOGOUT (Clear session) ====================
 router.post('/logout', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id);
@@ -695,6 +657,31 @@ router.post('/logout-all', protect, async (req, res) => {
     }
 });
 
+// ==================== VALIDATE SESSION ====================
+router.get('/validate-session', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
+        
+        if (!user) {
+            return res.status(401).json({ error: 'User not found', sessionValid: false });
+        }
+        
+        if (!user.sessionToken || (user.sessionExpires && new Date() > user.sessionExpires)) {
+            return res.json({ sessionValid: false, message: 'Session expired. Please login again.' });
+        }
+        
+        res.json({ 
+            sessionValid: true,
+            deviceId: user.currentDeviceId,
+            expiresAt: user.sessionExpires
+        });
+        
+    } catch (error) {
+        console.error('Session validation error:', error);
+        res.status(500).json({ error: 'Failed to validate session' });
+    }
+});
+
 // ==================== GET CURRENT USER ====================
 router.get('/me', protect, async (req, res) => {
     try {
@@ -704,6 +691,7 @@ router.get('/me', protect, async (req, res) => {
         user.lastActivity = new Date();
         await user.save();
 
+        // Check if session is still valid
         if (user.sessionToken && user.sessionExpires && new Date() > user.sessionExpires) {
             user.sessionToken = null;
             user.sessionExpires = null;
