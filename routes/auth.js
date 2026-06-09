@@ -12,116 +12,27 @@ const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
 };
 
-const generateVerificationToken = () => {
-    return crypto.randomBytes(32).toString('hex');
-};
-
 const generateDeviceId = (userAgent, ip) => {
     return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
 };
 
-// Send email using Brevo API (native fetch - no SDK needed)
-async function sendEmail(to, subject, htmlContent) {
-    const apiKey = process.env.BREVO_API_KEY;
-    
-    if (!apiKey) {
-        console.log(`⚠️ BREVO_API_KEY not configured. Email not sent to ${to}`);
-        return false;
-    }
-    
-    try {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'api-key': apiKey
-            },
-            body: JSON.stringify({
-                sender: {
-                    name: 'OAU Exam CBT Practice',
-                    email: process.env.BREVO_SENDER_EMAIL || 'noreply@oau-exam.com'
-                },
-                to: [{ email: to }],
-                subject: subject,
-                htmlContent: htmlContent
-            })
-        });
-        
-        const data = await response.json();
-        
-        if (response.ok) {
-            console.log(`✅ Email sent to ${to}: ${data.messageId}`);
-            return true;
-        } else {
-            console.error(`❌ Brevo error:`, data);
-            return false;
-        }
-    } catch (error) {
-        console.error('❌ Email send error:', error.message);
-        return false;
-    }
-}
+// Generate 6-digit verification code
+const generateVerificationCode = () => {
+    return Math.floor(100000 + Math.random() * 900000).toString();
+};
 
-// Generate verification email HTML
-function getVerificationEmailHtml(username, verificationToken, isNewDevice = false) {
-    const baseUrl = process.env.FRONTEND_URL || 'https://oau-exam-cbt-practice.vercel.app';
-    const verifyLink = `${baseUrl}/verify-email?token=${verificationToken}`;
-    
-    if (isNewDevice) {
-        return `
-            <!DOCTYPE html>
-            <html>
-            <head><meta charset="UTF-8"><title>New Device Verification</title></head>
-            <body style="font-family:Arial,sans-serif;background:#f4f4f4;padding:20px;margin:0">
-                <div style="max-width:550px;margin:0 auto;background:#ffffff;border-radius:16px;padding:35px;box-shadow:0 4px 20px rgba(0,0,0,0.1)">
-                    <div style="text-align:center;margin-bottom:20px">
-                        <div style="font-size:48px">🔐</div>
-                    </div>
-                    <h2 style="color:#1e3a8a;text-align:center;margin-bottom:20px">New Device Login Detected</h2>
-                    <p style="color:#333;font-size:16px;line-height:1.5">Hi <strong style="color:#3b82f6">${username}</strong>,</p>
-                    <p style="color:#555;font-size:14px;line-height:1.5;margin:15px 0">We noticed a login attempt from a new device. To secure your account, please verify this device by clicking the button below:</p>
-                    <div style="text-align:center;margin:30px 0">
-                        <a href="${verifyLink}" style="display:inline-block;padding:14px 32px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:16px">Verify This Device</a>
-                    </div>
-                    <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:20px 0">
-                        <p style="color:#92400e;font-size:12px;margin:0">⚠️ This verification link expires in 24 hours.</p>
-                    </div>
-                    <p style="color:#888;font-size:12px;text-align:center;margin-top:25px">If you didn't attempt to log in from a new device, please ignore this email or change your password immediately.</p>
-                    <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">
-                    <p style="color:#999;font-size:11px;text-align:center">OAU Exam CBT Practice - Secure Your Account</p>
-                </div>
-            </body>
-            </html>
-        `;
+// Store pending verifications in memory (use Redis in production)
+const pendingVerifications = new Map(); // deviceId -> { userId, code, expiresAt }
+
+// Clean up expired verifications every minute
+setInterval(() => {
+    const now = Date.now();
+    for (const [key, value] of pendingVerifications.entries()) {
+        if (value.expiresAt < now) {
+            pendingVerifications.delete(key);
+        }
     }
-    
-    return `
-        <!DOCTYPE html>
-        <html>
-        <head><meta charset="UTF-8"><title>Verify Your Email</title></head>
-        <body style="font-family:Arial,sans-serif;background:#f4f4f4;padding:20px;margin:0">
-            <div style="max-width:550px;margin:0 auto;background:#ffffff;border-radius:16px;padding:35px;box-shadow:0 4px 20px rgba(0,0,0,0.1)">
-                <div style="text-align:center;margin-bottom:20px">
-                    <div style="font-size:48px">🎓</div>
-                </div>
-                <h2 style="color:#1e3a8a;text-align:center;margin-bottom:20px">Verify Your Email Address</h2>
-                <p style="color:#333;font-size:16px;line-height:1.5">Hi <strong style="color:#3b82f6">${username}</strong>,</p>
-                <p style="color:#555;font-size:14px;line-height:1.5;margin:15px 0">Thank you for registering with OAU Exam CBT Practice! Please verify your email address to complete your registration and start your exam preparation journey.</p>
-                <div style="text-align:center;margin:30px 0">
-                    <a href="${verifyLink}" style="display:inline-block;padding:14px 32px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:16px">Verify Email Address</a>
-                </div>
-                <div style="background:#f0fdf4;padding:12px;border-radius:8px;margin:20px 0">
-                    <p style="color:#166534;font-size:12px;margin:0">✅ This verification link expires in 24 hours.</p>
-                </div>
-                <p style="color:#888;font-size:12px;text-align:center;margin-top:25px">If you didn't create an account with us, please ignore this email.</p>
-                <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">
-                <p style="color:#999;font-size:11px;text-align:center">OAU Exam CBT Practice - Your Exam Preparation Companion</p>
-            </div>
-        </body>
-        </html>
-    `;
-}
+}, 60000);
 
 // ==================== REGISTER WITH PLAN ====================
 router.post('/register', async (req, res) => {
@@ -175,13 +86,6 @@ router.post('/register', async (req, res) => {
             premiumExpiresAt = expiry;
         }
 
-        let emailVerificationToken = null;
-        let emailVerificationExpires = null;
-        if (email) {
-            emailVerificationToken = generateVerificationToken();
-            emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        }
-
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const deviceId = generateDeviceId(userAgent, ip);
@@ -230,9 +134,6 @@ router.post('/register', async (req, res) => {
             planExpiresAt: planExpiresAt,
             premiumExpiresAt: premiumExpiresAt,
             freeCoursesTaken: [],
-            emailVerified: !email,
-            emailVerificationToken: emailVerificationToken,
-            emailVerificationExpires: emailVerificationExpires,
             verifiedDevices: [{
                 deviceId: deviceId,
                 deviceName: userAgent.substring(0, 100),
@@ -297,30 +198,6 @@ router.post('/register', async (req, res) => {
             console.log('Welcome notification failed:', notifError.message);
         }
 
-        // Send verification email using Brevo API
-        if (email && emailVerificationToken && process.env.BREVO_API_KEY) {
-            const emailSent = await sendEmail(
-                email,
-                'Verify Your Email - OAU Exam CBT Practice',
-                getVerificationEmailHtml(username, emailVerificationToken, false)
-            );
-            
-            if (emailSent) {
-                console.log(`📧 Verification email sent to ${email}`);
-            } else {
-                console.log(`⚠️ Failed to send verification email to ${email}`);
-            }
-        } else if (email && emailVerificationToken) {
-            console.log(`📧 [DEMO] Verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${emailVerificationToken}`);
-            await Notification.create({
-                user: user._id,
-                title: '📧 Email Verification Required',
-                message: `Please use this link to verify your email: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${emailVerificationToken}`,
-                type: 'info',
-                isRead: false
-            });
-        }
-
         const authToken = generateToken(user._id);
         console.log(`✅ New user registered: ${user.username}`);
 
@@ -331,7 +208,6 @@ router.post('/register', async (req, res) => {
             requiresPayment: plan !== 'free' && !couponApplied,
             plan: plan,
             couponApplied: couponApplied,
-            emailVerificationRequired: email && !user.emailVerified,
             deviceId: deviceId,
             user: {
                 id: user._id,
@@ -362,8 +238,7 @@ router.post('/register', async (req, res) => {
                 isPremium: user.isPremium,
                 planType: user.planType,
                 plan: user.plan,
-                planExpiry: user.planExpiresAt || user.premiumExpiresAt,
-                emailVerified: user.emailVerified
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt
             }
         });
 
@@ -376,7 +251,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Supports Username OR Email) ====================
+// ==================== LOGIN - Request Verification Code ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password } = req.body;
@@ -403,33 +278,58 @@ router.post('/login', async (req, res) => {
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const currentDeviceId = generateDeviceId(userAgent, ip);
         
+        // Check if this is a new device
         const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
         
-        if (user.email && !user.emailVerified && isNewDevice) {
-            const verificationToken = generateVerificationToken();
-            user.emailVerificationToken = verificationToken;
-            user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-            await user.save();
+        // If user already has an active session on another device
+        const hasActiveSession = user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires;
+        
+        if (hasActiveSession && isNewDevice) {
+            // Generate verification code
+            const verificationCode = generateVerificationCode();
+            const expiresAt = Date.now() + 10 * 60 * 1000; // 10 minutes expiry
             
-            if (process.env.BREVO_API_KEY) {
-                await sendEmail(
-                    user.email,
-                    'Verify Your New Device - OAU Exam CBT Practice',
-                    getVerificationEmailHtml(user.username, verificationToken, true)
-                );
-            }
+            // Store pending verification
+            pendingVerifications.set(currentDeviceId, {
+                userId: user._id.toString(),
+                code: verificationCode,
+                expiresAt: expiresAt,
+                deviceInfo: { userAgent, ip }
+            });
             
-            console.log(`📧 New device verification required for ${user.email}`);
+            // Send notification to the currently logged in device
+            await Notification.create({
+                user: user._id,
+                title: '🔐 New Login Attempt',
+                message: `A new device is trying to log into your account.\n\nVerification Code: ${verificationCode}\n\nThis code expires in 10 minutes. Enter this code on the new device to authorize login.\n\nIf this wasn't you, please change your password immediately.`,
+                type: 'warning',
+                isRead: false,
+                metadata: {
+                    deviceName: userAgent.substring(0, 100),
+                    code: verificationCode,
+                    expiresIn: '10 minutes'
+                }
+            });
             
-            return res.status(403).json({ 
-                error: 'New device detected. Verification email sent.',
-                message: `A verification link has been sent to ${user.email}. Please check your inbox to verify this device.`,
+            console.log(`📱 Verification code ${verificationCode} sent to ${user.username}'s notifications`);
+            
+            return res.status(403).json({
+                error: 'New device detected. Verification code sent to your logged in device.',
+                message: 'Please check your notifications on your currently logged in device for the verification code.',
                 requiresVerification: true,
-                email: user.email,
-                deviceType: 'new'
+                deviceId: currentDeviceId,
+                hasActiveSession: true
             });
         }
-
+        
+        // No active session on other devices - allow direct login
+        if (!hasActiveSession) {
+            // Clear any old sessions
+            user.sessionToken = null;
+            user.sessionExpires = null;
+        }
+        
+        // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
             const sumOfPercentages = user.scores.reduce((sum, s) => {
@@ -441,6 +341,7 @@ router.post('/login', async (req, res) => {
 
         const newSessionToken = crypto.randomBytes(32).toString('hex');
         
+        // Update device info
         const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
         if (!existingDevice) {
             user.verifiedDevices.push({
@@ -475,14 +376,13 @@ router.post('/login', async (req, res) => {
         await user.save();
 
         const authToken = generateToken(user._id);
-        console.log(`✅ User logged in: ${user.username}`);
+        console.log(`✅ User logged in: ${user.username} on device: ${currentDeviceId.substring(0, 10)}...`);
 
         res.json({
             success: true,
             token: authToken,
             sessionToken: newSessionToken,
             deviceId: currentDeviceId,
-            isNewDevice: isNewDevice,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -517,7 +417,6 @@ router.post('/login', async (req, res) => {
                 plan: user.plan || 'free',
                 planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
                 freeCoursesTaken: user.freeCoursesTaken || [],
-                emailVerified: user.emailVerified,
                 verifiedDevices: user.verifiedDevices
             }
         });
@@ -528,32 +427,49 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// ==================== VERIFY EMAIL ====================
-router.post('/verify-email', async (req, res) => {
+// ==================== VERIFY CODE AND COMPLETE LOGIN ====================
+router.post('/verify-login', async (req, res) => {
     try {
-        const { token } = req.body;
+        const { deviceId, code } = req.body;
         
-        if (!token) {
-            return res.status(400).json({ error: 'Verification token is required' });
+        if (!deviceId || !code) {
+            return res.status(400).json({ error: 'Device ID and verification code are required' });
         }
         
-        const user = await User.findOne({ 
-            emailVerificationToken: token,
-            emailVerificationExpires: { $gt: new Date() }
-        });
+        const pending = pendingVerifications.get(deviceId);
         
+        if (!pending) {
+            return res.status(400).json({ error: 'No pending verification found. Please try logging in again.' });
+        }
+        
+        if (pending.expiresAt < Date.now()) {
+            pendingVerifications.delete(deviceId);
+            return res.status(400).json({ error: 'Verification code has expired. Please try logging in again.' });
+        }
+        
+        if (pending.code !== code) {
+            return res.status(400).json({ error: 'Invalid verification code. Please try again.' });
+        }
+        
+        // Get the user
+        const user = await User.findById(pending.userId);
         if (!user) {
-            return res.status(400).json({ error: 'Invalid or expired verification token' });
+            return res.status(404).json({ error: 'User not found' });
         }
         
+        // Get current device info from request
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const currentDeviceId = generateDeviceId(userAgent, ip);
         
-        user.emailVerified = true;
-        user.emailVerificationToken = null;
-        user.emailVerificationExpires = null;
+        // Invalidate the old session (logout the other device)
+        user.sessionToken = null;
+        user.sessionExpires = null;
         
+        // Create new session for this device
+        const newSessionToken = crypto.randomBytes(32).toString('hex');
+        
+        // Update device info
         const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
         if (!existingDevice) {
             user.verifiedDevices.push({
@@ -563,90 +479,102 @@ router.post('/verify-email', async (req, res) => {
                 lastLogin: new Date(),
                 verified: true
             });
+        } else {
+            existingDevice.lastLogin = new Date();
         }
         
-        const newSessionToken = crypto.randomBytes(32).toString('hex');
         user.currentDeviceId = currentDeviceId;
         user.sessionToken = newSessionToken;
         user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        user.lastLogin = new Date();
+        user.lastActive = new Date();
+        user.lastActivity = new Date();
         
         await user.save();
         
+        // Delete the pending verification
+        pendingVerifications.delete(deviceId);
+        
+        // Send notification that a new device logged in
         await Notification.create({
             user: user._id,
-            title: '✅ Email Verified!',
-            message: 'Your email has been successfully verified. Your account is now fully secured.',
-            type: 'success',
+            title: '🔐 New Device Authorized',
+            message: `A new device has been authorized to access your account. The previous device has been logged out.\n\nDevice: ${userAgent.substring(0, 100)}`,
+            type: 'info',
             isRead: false
         });
         
-        console.log(`✅ Email verified for: ${user.username}`);
-        
         const authToken = generateToken(user._id);
+        console.log(`✅ Device verified and logged in: ${user.username}`);
         
-        res.json({ 
-            success: true, 
-            message: 'Email verified successfully. You can now log in.',
+        res.json({
+            success: true,
             token: authToken,
             sessionToken: newSessionToken,
             deviceId: currentDeviceId,
+            message: 'Successfully verified and logged in!',
             user: {
                 id: user._id,
                 fullName: user.fullName,
                 username: user.username,
                 email: user.email,
-                emailVerified: true
+                faculty: user.faculty,
+                department: user.department,
+                level: user.level,
+                profilePicture: user.profilePicture,
+                hasProfilePicture: user.hasProfilePicture || false,
+                examsTaken: user.examsTaken || 0,
+                testsTaken: user.testsTaken || 0,
+                totalStudyTime: user.totalStudyTime || 0,
+                currentStreak: user.currentStreak || 0,
+                longestStreak: user.longestStreak || 0,
+                averageScore: user.averageScore || 0,
+                leaderboardRank: user.leaderboardRank || 0,
+                referralCount: user.referralCount || 0,
+                referralLink: user.referralLink || '',
+                scores: user.scores || [],
+                achievements: user.achievements || [],
+                preferences: user.preferences || {},
+                isAdmin: user.isAdmin || false,
+                createdAt: user.createdAt,
+                lastActive: user.lastActive,
+                lastLogin: user.lastLogin,
+                paymentStatus: user.paymentStatus || 'inactive',
+                paymentPlan: user.paymentPlan || 'free',
+                paymentExpiry: user.paymentExpiry || null,
+                isPremium: user.isPremium || false,
+                planType: user.planType || 'free',
+                plan: user.plan || 'free',
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
+                freeCoursesTaken: user.freeCoursesTaken || [],
+                verifiedDevices: user.verifiedDevices
             }
         });
         
     } catch (error) {
-        console.error('❌ Email verification error:', error);
-        res.status(500).json({ error: 'Failed to verify email' });
+        console.error('❌ Verification error:', error);
+        res.status(500).json({ error: 'Failed to verify login' });
     }
 });
 
-// ==================== RESEND VERIFICATION EMAIL ====================
-router.post('/resend-verification', async (req, res) => {
+// ==================== CHECK IF SESSION IS ACTIVE ====================
+router.get('/check-session', protect, async (req, res) => {
     try {
-        const { email } = req.body;
-        
-        if (!email) {
-            return res.status(400).json({ error: 'Email is required' });
-        }
-        
-        const user = await User.findOne({ email: email.toLowerCase() });
+        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
         
         if (!user) {
-            return res.status(404).json({ error: 'User not found' });
+            return res.json({ active: false });
         }
         
-        if (user.emailVerified) {
-            return res.status(400).json({ error: 'Email already verified' });
-        }
+        const isActive = user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires;
         
-        const verificationToken = generateVerificationToken();
-        user.emailVerificationToken = verificationToken;
-        user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
-        await user.save();
-        
-        if (process.env.BREVO_API_KEY) {
-            await sendEmail(
-                user.email,
-                'Verify Your Email - OAU Exam CBT Practice',
-                getVerificationEmailHtml(user.username, verificationToken, false)
-            );
-        }
-        
-        console.log(`📧 Verification email resent to ${user.email}`);
-        
-        res.json({ 
-            success: true, 
-            message: 'Verification email sent. Please check your inbox.'
+        res.json({
+            active: isActive,
+            deviceId: user.currentDeviceId
         });
         
     } catch (error) {
-        console.error('❌ Resend verification error:', error);
-        res.status(500).json({ error: 'Failed to resend verification email' });
+        res.json({ active: false });
     }
 });
 
@@ -843,7 +771,6 @@ router.get('/me', protect, async (req, res) => {
                 plan: user.plan || 'free',
                 planExpiry: planExpiry,
                 freeCoursesTaken: user.freeCoursesTaken || [],
-                emailVerified: user.emailVerified || false,
                 verifiedDevices: user.verifiedDevices || [],
                 currentDeviceId: user.currentDeviceId
             }
