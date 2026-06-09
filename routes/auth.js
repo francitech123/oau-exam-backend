@@ -1,7 +1,7 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const { Resend } = require('resend');
+const SibApiV3Sdk = require('sib-api-v3-sdk');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Coupon = require('../models/Coupon');
@@ -9,8 +9,29 @@ const { protect } = require('../middleware/auth');
 
 const router = express.Router();
 
-// Initialize Resend
-const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
+// Initialize Brevo/Sendinblue
+let emailClient = null;
+let emailApi = null;
+
+function initBrevo() {
+    if (!process.env.BREVO_API_KEY) {
+        console.log('⚠️ BREVO_API_KEY not configured. Email sending disabled.');
+        return false;
+    }
+    
+    try {
+        const defaultClient = SibApiV3Sdk.ApiClient.instance;
+        const apiKey = defaultClient.authentications['api-key'];
+        apiKey.apiKey = process.env.BREVO_API_KEY;
+        
+        emailApi = new SibApiV3Sdk.TransactionalEmailsApi();
+        console.log('✅ Brevo email service initialized');
+        return true;
+    } catch (error) {
+        console.error('❌ Brevo initialization error:', error.message);
+        return false;
+    }
+}
 
 const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
@@ -20,36 +41,39 @@ const generateVerificationToken = () => {
     return crypto.randomBytes(32).toString('hex');
 };
 
-// Generate device ID from user agent and IP
 const generateDeviceId = (userAgent, ip) => {
     return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
 };
 
-// Send email using Resend
-async function sendEmail(to, subject, htmlContent) {
-    if (!resend) {
-        console.log('⚠️ RESEND_API_KEY not configured. Email not sent.');
-        console.log(`📧 Would have sent to ${to}: ${subject}`);
-        return false;
+// Send email using Brevo/Sendinblue
+async function sendEmail(to, subject, htmlContent, textContent = null) {
+    if (!emailApi) {
+        const initialized = initBrevo();
+        if (!initialized) {
+            console.log(`📧 [DEMO] Would send to ${to}: ${subject}`);
+            return false;
+        }
     }
     
     try {
-        const { data, error } = await resend.emails.send({
-            from: 'OAU Exam CBT <onboarding@resend.dev>',
-            to: [to],
-            subject: subject,
-            html: htmlContent
-        });
+        const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
+        sendSmtpEmail.to = [{ email: to }];
+        sendSmtpEmail.sender = { 
+            name: 'OAU Exam CBT Practice', 
+            email: process.env.BREVO_SENDER_EMAIL || 'noreply@oau-exam.com' 
+        };
+        sendSmtpEmail.subject = subject;
+        sendSmtpEmail.htmlContent = htmlContent;
         
-        if (error) {
-            console.error('Resend error:', error);
-            return false;
+        if (textContent) {
+            sendSmtpEmail.textContent = textContent;
         }
         
-        console.log(`✅ Email sent to ${to}: ${data?.id}`);
+        const response = await emailApi.sendTransacEmail(sendSmtpEmail);
+        console.log(`✅ Email sent to ${to}: ${response.messageId}`);
         return true;
     } catch (error) {
-        console.error('Email send error:', error);
+        console.error('❌ Brevo email error:', error.message);
         return false;
     }
 }
@@ -63,29 +87,24 @@ function getVerificationEmailHtml(username, verificationToken, isNewDevice = fal
         return `
             <!DOCTYPE html>
             <html>
-            <head>
-                <meta charset="UTF-8">
-                <title>New Device Verification</title>
-                <style>
-                    body{font-family:Arial,sans-serif;background:#f4f4f4;padding:20px}
-                    .container{max-width:500px;margin:0 auto;background:#fff;border-radius:10px;padding:30px;box-shadow:0 2px 10px rgba(0,0,0,0.1)}
-                    .header{text-align:center;margin-bottom:20px}
-                    .logo{font-size:2rem}
-                    h2{color:#333;margin-bottom:10px}
-                    .btn{display:inline-block;padding:12px 24px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;text-decoration:none;border-radius:5px;margin:20px 0}
-                    .warning{color:#f59e0b;font-size:12px;margin-top:15px}
-                    .footer{font-size:11px;color:#999;margin-top:20px;text-align:center}
-                </style>
-            </head>
-            <body>
-                <div class="container">
-                    <div class="header"><div class="logo">🔐</div></div>
-                    <h2>New Device Login Detected</h2>
-                    <p>Hi <strong>${username}</strong>,</p>
-                    <p>We noticed a login attempt from a new device. To secure your account, please verify this device by clicking the button below:</p>
-                    <div style="text-align:center"><a href="${verifyLink}" class="btn">Verify This Device</a></div>
-                    <p class="warning">⚠️ If you didn't attempt to log in from a new device, please ignore this email or change your password immediately.</p>
-                    <div class="footer">OAU Exam CBT Practice - Secure Your Account</div>
+            <head><meta charset="UTF-8"><title>New Device Verification</title></head>
+            <body style="font-family:Arial,sans-serif;background:#f4f4f4;padding:20px;margin:0">
+                <div style="max-width:550px;margin:0 auto;background:#ffffff;border-radius:16px;padding:35px;box-shadow:0 4px 20px rgba(0,0,0,0.1)">
+                    <div style="text-align:center;margin-bottom:20px">
+                        <div style="font-size:48px">🔐</div>
+                    </div>
+                    <h2 style="color:#1e3a8a;text-align:center;margin-bottom:20px">New Device Login Detected</h2>
+                    <p style="color:#333;font-size:16px;line-height:1.5">Hi <strong style="color:#3b82f6">${username}</strong>,</p>
+                    <p style="color:#555;font-size:14px;line-height:1.5;margin:15px 0">We noticed a login attempt from a new device. To secure your account, please verify this device by clicking the button below:</p>
+                    <div style="text-align:center;margin:30px 0">
+                        <a href="${verifyLink}" style="display:inline-block;padding:14px 32px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:16px">Verify This Device</a>
+                    </div>
+                    <div style="background:#fef3c7;padding:12px;border-radius:8px;margin:20px 0">
+                        <p style="color:#92400e;font-size:12px;margin:0">⚠️ This verification link expires in 24 hours.</p>
+                    </div>
+                    <p style="color:#888;font-size:12px;text-align:center;margin-top:25px">If you didn't attempt to log in from a new device, please ignore this email or change your password immediately.</p>
+                    <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">
+                    <p style="color:#999;font-size:11px;text-align:center">OAU Exam CBT Practice - Secure Your Account</p>
                 </div>
             </body>
             </html>
@@ -95,34 +114,32 @@ function getVerificationEmailHtml(username, verificationToken, isNewDevice = fal
     return `
         <!DOCTYPE html>
         <html>
-        <head>
-            <meta charset="UTF-8">
-            <title>Verify Your Email</title>
-            <style>
-                body{font-family:Arial,sans-serif;background:#f4f4f4;padding:20px}
-                .container{max-width:500px;margin:0 auto;background:#fff;border-radius:10px;padding:30px;box-shadow:0 2px 10px rgba(0,0,0,0.1)}
-                .header{text-align:center;margin-bottom:20px}
-                .logo{font-size:2rem}
-                h2{color:#333;margin-bottom:10px}
-                .btn{display:inline-block;padding:12px 24px;background:linear-gradient(135deg,#6366f1,#8b5cf6);color:#fff;text-decoration:none;border-radius:5px;margin:20px 0}
-                .footer{font-size:11px;color:#999;margin-top:20px;text-align:center}
-            </style>
-        </head>
-        <body>
-            <div class="container">
-                <div class="header"><div class="logo">🎓</div></div>
-                <h2>Verify Your Email Address</h2>
-                <p>Hi <strong>${username}</strong>,</p>
-                <p>Thank you for registering with OAU Exam CBT Practice! Please verify your email address to complete your registration and secure your account.</p>
-                <div style="text-align:center"><a href="${verifyLink}" class="btn">Verify Email Address</a></div>
-                <p>Or copy and paste this link: <br> <code style="font-size:12px;word-break:break-all">${verifyLink}</code></p>
-                <p>This link expires in 24 hours.</p>
-                <div class="footer">OAU Exam CBT Practice - Your Exam Preparation Companion</div>
+        <head><meta charset="UTF-8"><title>Verify Your Email</title></head>
+        <body style="font-family:Arial,sans-serif;background:#f4f4f4;padding:20px;margin:0">
+            <div style="max-width:550px;margin:0 auto;background:#ffffff;border-radius:16px;padding:35px;box-shadow:0 4px 20px rgba(0,0,0,0.1)">
+                <div style="text-align:center;margin-bottom:20px">
+                    <div style="font-size:48px">🎓</div>
+                </div>
+                <h2 style="color:#1e3a8a;text-align:center;margin-bottom:20px">Verify Your Email Address</h2>
+                <p style="color:#333;font-size:16px;line-height:1.5">Hi <strong style="color:#3b82f6">${username}</strong>,</p>
+                <p style="color:#555;font-size:14px;line-height:1.5;margin:15px 0">Thank you for registering with OAU Exam CBT Practice! Please verify your email address to complete your registration and start your exam preparation journey.</p>
+                <div style="text-align:center;margin:30px 0">
+                    <a href="${verifyLink}" style="display:inline-block;padding:14px 32px;background:linear-gradient(135deg,#1e3a8a,#3b82f6);color:#ffffff;text-decoration:none;border-radius:8px;font-weight:600;font-size:16px">Verify Email Address</a>
+                </div>
+                <div style="background:#f0fdf4;padding:12px;border-radius:8px;margin:20px 0">
+                    <p style="color:#166534;font-size:12px;margin:0">✅ This verification link expires in 24 hours.</p>
+                </div>
+                <p style="color:#888;font-size:12px;text-align:center;margin-top:25px">If you didn't create an account with us, please ignore this email.</p>
+                <hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0">
+                <p style="color:#999;font-size:11px;text-align:center">OAU Exam CBT Practice - Your Exam Preparation Companion</p>
             </div>
         </body>
         </html>
     `;
 }
+
+// ==================== INITIALIZE BREVO ====================
+initBrevo();
 
 // ==================== REGISTER WITH PLAN ====================
 router.post('/register', async (req, res) => {
@@ -183,7 +200,6 @@ router.post('/register', async (req, res) => {
             emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
         }
 
-        // Get device info from request
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const deviceId = generateDeviceId(userAgent, ip);
@@ -299,8 +315,8 @@ router.post('/register', async (req, res) => {
             console.log('Welcome notification failed:', notifError.message);
         }
 
-        // Send verification email via Resend
-        if (email && emailVerificationToken && resend) {
+        // Send verification email
+        if (email && emailVerificationToken && process.env.BREVO_API_KEY) {
             const emailSent = await sendEmail(
                 email,
                 'Verify Your Email - OAU Exam CBT Practice',
@@ -312,7 +328,7 @@ router.post('/register', async (req, res) => {
             } else {
                 console.log(`⚠️ Failed to send verification email to ${email}`);
             }
-        } else if (email && emailVerificationToken && !resend) {
+        } else if (email && emailVerificationToken) {
             console.log(`📧 [DEMO] Verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${emailVerificationToken}`);
             await Notification.create({
                 user: user._id,
@@ -407,14 +423,14 @@ router.post('/login', async (req, res) => {
         
         const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
         
-        // If email exists and not verified, require verification for new devices
+        // If email exists and not verified, send verification email for new devices
         if (user.email && !user.emailVerified && isNewDevice) {
             const verificationToken = generateVerificationToken();
             user.emailVerificationToken = verificationToken;
             user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
             await user.save();
             
-            if (resend) {
+            if (process.env.BREVO_API_KEY) {
                 await sendEmail(
                     user.email,
                     'Verify Your New Device - OAU Exam CBT Practice',
@@ -422,7 +438,7 @@ router.post('/login', async (req, res) => {
                 );
             }
             
-            console.log(`📧 Verification required for new device: ${user.email}`);
+            console.log(`📧 New device verification required for ${user.email}`);
             
             return res.status(403).json({ 
                 error: 'New device detected. Verification email sent.',
@@ -635,14 +651,12 @@ router.post('/resend-verification', async (req, res) => {
         user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
         await user.save();
         
-        if (resend) {
+        if (process.env.BREVO_API_KEY) {
             await sendEmail(
                 user.email,
                 'Verify Your Email - OAU Exam CBT Practice',
                 getVerificationEmailHtml(user.username, verificationToken, false)
             );
-        } else {
-            console.log(`📧 [DEMO] Verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${verificationToken}`);
         }
         
         console.log(`📧 Verification email resent to ${user.email}`);
