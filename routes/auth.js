@@ -879,4 +879,103 @@ router.post('/forgot-password', async (req, res) => {
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
         if (!isMatch) return res.status(400).json({ error: 'Security answer does not match' });
 
-        res
+        res.json({ success: true, message: 'Identity verified. You can now reset your password.', userId: user._id });
+    } catch (error) {
+        console.error('❌ Forgot password error:', error);
+        res.status(500).json({ error: 'Request failed. Please try again.' });
+    }
+});
+
+// ==================== RESET PASSWORD ====================
+router.post('/reset-password', async (req, res) => {
+    try {
+        const { username, email, securityQuestion, securityAnswer, newPassword } = req.body;
+        
+        const identifier = username || email;
+        
+        if (!identifier || !securityQuestion || !securityAnswer || !newPassword) {
+            return res.status(400).json({ error: 'All fields are required' });
+        }
+        if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
+
+        const user = await User.findOne({ 
+            $or: [
+                { username: identifier.toLowerCase() },
+                { email: identifier.toLowerCase() }
+            ],
+            securityQuestion: securityQuestion
+        });
+        
+        if (!user) return res.status(400).json({ error: 'Information does not match our records' });
+
+        const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
+        if (!isMatch) return res.status(400).json({ error: 'Security answer is incorrect' });
+
+        user.password = newPassword;
+        await user.save();
+        console.log('✅ Password reset for:', user.username);
+
+        res.json({ success: true, message: 'Password reset successful! You can now login with your new password.' });
+    } catch (error) {
+        console.error('❌ Reset password error:', error);
+        res.status(500).json({ error: 'Password reset failed. Please try again.' });
+    }
+});
+
+// ==================== CHANGE PASSWORD ====================
+router.post('/change-password', protect, async (req, res) => {
+    try {
+        const { currentPassword, newPassword } = req.body;
+        if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Please provide both passwords' });
+        if (newPassword.length < 8) return res.status(400).json({ error: 'New password must be at least 8 characters' });
+
+        const isMatch = await req.user.comparePassword(currentPassword);
+        if (!isMatch) return res.status(400).json({ error: 'Current password is incorrect' });
+
+        req.user.password = newPassword;
+        await req.user.save();
+        console.log('✅ Password changed for:', req.user.username);
+
+        res.json({ success: true, message: 'Password changed successfully!' });
+    } catch (error) {
+        console.error('❌ Change password error:', error);
+        res.status(500).json({ error: 'Password change failed. Please try again.' });
+    }
+});
+
+// ==================== UPDATE PREFERENCES ====================
+router.put('/preferences', protect, async (req, res) => {
+    try {
+        const { darkMode, emailNotifications, pushNotifications, studyReminderTime } = req.body;
+
+        if (!req.user.preferences) req.user.preferences = {};
+
+        if (darkMode !== undefined) req.user.preferences.darkMode = darkMode;
+        if (emailNotifications !== undefined) req.user.preferences.emailNotifications = emailNotifications;
+        if (pushNotifications !== undefined) req.user.preferences.pushNotifications = pushNotifications;
+        if (studyReminderTime) req.user.preferences.studyReminderTime = studyReminderTime;
+
+        await req.user.save();
+
+        res.json({ success: true, preferences: req.user.preferences });
+    } catch (error) {
+        console.error('❌ Update preferences error:', error);
+        res.status(500).json({ error: 'Failed to update preferences' });
+    }
+});
+
+// ==================== DELETE ACCOUNT ====================
+router.delete('/account', protect, async (req, res) => {
+    try {
+        await Notification.deleteMany({ user: req.user._id });
+        await User.findByIdAndDelete(req.user._id);
+        console.log('🗑️ Account deleted:', req.user.username);
+
+        res.json({ success: true, message: 'Account deleted successfully.' });
+    } catch (error) {
+        console.error('❌ Delete account error:', error);
+        res.status(500).json({ error: 'Failed to delete account' });
+    }
+});
+
+module.exports = router;
