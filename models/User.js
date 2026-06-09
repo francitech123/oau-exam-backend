@@ -18,6 +18,7 @@ const userSchema = new mongoose.Schema({
     longestStreak: { type: Number, default: 0 },
     totalStudyTime: { type: Number, default: 0 },
     leaderboardRank: { type: Number, default: 0 },
+    currentDeviceId: { type: String, default: null },
     referralCount: { type: Number, default: 0 },
     referralLink: { type: String, default: '' },
     ipAddress: { type: String, default: '' },
