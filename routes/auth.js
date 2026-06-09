@@ -1,37 +1,12 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const SibApiV3Sdk = require('sib-api-v3-sdk');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Coupon = require('../models/Coupon');
 const { protect } = require('../middleware/auth');
 
 const router = express.Router();
-
-// Initialize Brevo/Sendinblue
-let emailClient = null;
-let emailApi = null;
-
-function initBrevo() {
-    if (!process.env.BREVO_API_KEY) {
-        console.log('⚠️ BREVO_API_KEY not configured. Email sending disabled.');
-        return false;
-    }
-    
-    try {
-        const defaultClient = SibApiV3Sdk.ApiClient.instance;
-        const apiKey = defaultClient.authentications['api-key'];
-        apiKey.apiKey = process.env.BREVO_API_KEY;
-        
-        emailApi = new SibApiV3Sdk.TransactionalEmailsApi();
-        console.log('✅ Brevo email service initialized');
-        return true;
-    } catch (error) {
-        console.error('❌ Brevo initialization error:', error.message);
-        return false;
-    }
-}
 
 const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
@@ -45,35 +20,45 @@ const generateDeviceId = (userAgent, ip) => {
     return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
 };
 
-// Send email using Brevo/Sendinblue
-async function sendEmail(to, subject, htmlContent, textContent = null) {
-    if (!emailApi) {
-        const initialized = initBrevo();
-        if (!initialized) {
-            console.log(`📧 [DEMO] Would send to ${to}: ${subject}`);
-            return false;
-        }
+// Send email using Brevo API (native fetch - no SDK needed)
+async function sendEmail(to, subject, htmlContent) {
+    const apiKey = process.env.BREVO_API_KEY;
+    
+    if (!apiKey) {
+        console.log(`⚠️ BREVO_API_KEY not configured. Email not sent to ${to}`);
+        return false;
     }
     
     try {
-        const sendSmtpEmail = new SibApiV3Sdk.SendSmtpEmail();
-        sendSmtpEmail.to = [{ email: to }];
-        sendSmtpEmail.sender = { 
-            name: 'OAU Exam CBT Practice', 
-            email: process.env.BREVO_SENDER_EMAIL || 'noreply@oau-exam.com' 
-        };
-        sendSmtpEmail.subject = subject;
-        sendSmtpEmail.htmlContent = htmlContent;
+        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+            method: 'POST',
+            headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'api-key': apiKey
+            },
+            body: JSON.stringify({
+                sender: {
+                    name: 'OAU Exam CBT Practice',
+                    email: process.env.BREVO_SENDER_EMAIL || 'noreply@oau-exam.com'
+                },
+                to: [{ email: to }],
+                subject: subject,
+                htmlContent: htmlContent
+            })
+        });
         
-        if (textContent) {
-            sendSmtpEmail.textContent = textContent;
+        const data = await response.json();
+        
+        if (response.ok) {
+            console.log(`✅ Email sent to ${to}: ${data.messageId}`);
+            return true;
+        } else {
+            console.error(`❌ Brevo error:`, data);
+            return false;
         }
-        
-        const response = await emailApi.sendTransacEmail(sendSmtpEmail);
-        console.log(`✅ Email sent to ${to}: ${response.messageId}`);
-        return true;
     } catch (error) {
-        console.error('❌ Brevo email error:', error.message);
+        console.error('❌ Email send error:', error.message);
         return false;
     }
 }
@@ -137,9 +122,6 @@ function getVerificationEmailHtml(username, verificationToken, isNewDevice = fal
         </html>
     `;
 }
-
-// ==================== INITIALIZE BREVO ====================
-initBrevo();
 
 // ==================== REGISTER WITH PLAN ====================
 router.post('/register', async (req, res) => {
@@ -315,7 +297,7 @@ router.post('/register', async (req, res) => {
             console.log('Welcome notification failed:', notifError.message);
         }
 
-        // Send verification email
+        // Send verification email using Brevo API
         if (email && emailVerificationToken && process.env.BREVO_API_KEY) {
             const emailSent = await sendEmail(
                 email,
@@ -423,7 +405,6 @@ router.post('/login', async (req, res) => {
         
         const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
         
-        // If email exists and not verified, send verification email for new devices
         if (user.email && !user.emailVerified && isNewDevice) {
             const verificationToken = generateVerificationToken();
             user.emailVerificationToken = verificationToken;
@@ -449,7 +430,6 @@ router.post('/login', async (req, res) => {
             });
         }
 
-        // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
             const sumOfPercentages = user.scores.reduce((sum, s) => {
@@ -481,12 +461,10 @@ router.post('/login', async (req, res) => {
         user.lastActive = new Date();
         user.lastActivity = new Date();
 
-        // Check payment expiry
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
             user.paymentStatus = 'expired';
         }
         
-        // Check premium expiry
         if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
             user.isPremium = false;
             user.planType = 'free';
@@ -901,103 +879,4 @@ router.post('/forgot-password', async (req, res) => {
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
         if (!isMatch) return res.status(400).json({ error: 'Security answer does not match' });
 
-        res.json({ success: true, message: 'Identity verified. You can now reset your password.', userId: user._id });
-    } catch (error) {
-        console.error('❌ Forgot password error:', error);
-        res.status(500).json({ error: 'Request failed. Please try again.' });
-    }
-});
-
-// ==================== RESET PASSWORD ====================
-router.post('/reset-password', async (req, res) => {
-    try {
-        const { username, email, securityQuestion, securityAnswer, newPassword } = req.body;
-        
-        const identifier = username || email;
-        
-        if (!identifier || !securityQuestion || !securityAnswer || !newPassword) {
-            return res.status(400).json({ error: 'All fields are required' });
-        }
-        if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
-
-        const user = await User.findOne({ 
-            $or: [
-                { username: identifier.toLowerCase() },
-                { email: identifier.toLowerCase() }
-            ],
-            securityQuestion: securityQuestion
-        });
-        
-        if (!user) return res.status(400).json({ error: 'Information does not match our records' });
-
-        const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
-        if (!isMatch) return res.status(400).json({ error: 'Security answer is incorrect' });
-
-        user.password = newPassword;
-        await user.save();
-        console.log('✅ Password reset for:', user.username);
-
-        res.json({ success: true, message: 'Password reset successful! You can now login with your new password.' });
-    } catch (error) {
-        console.error('❌ Reset password error:', error);
-        res.status(500).json({ error: 'Password reset failed. Please try again.' });
-    }
-});
-
-// ==================== CHANGE PASSWORD ====================
-router.post('/change-password', protect, async (req, res) => {
-    try {
-        const { currentPassword, newPassword } = req.body;
-        if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Please provide both passwords' });
-        if (newPassword.length < 8) return res.status(400).json({ error: 'New password must be at least 8 characters' });
-
-        const isMatch = await req.user.comparePassword(currentPassword);
-        if (!isMatch) return res.status(400).json({ error: 'Current password is incorrect' });
-
-        req.user.password = newPassword;
-        await req.user.save();
-        console.log('✅ Password changed for:', req.user.username);
-
-        res.json({ success: true, message: 'Password changed successfully!' });
-    } catch (error) {
-        console.error('❌ Change password error:', error);
-        res.status(500).json({ error: 'Password change failed. Please try again.' });
-    }
-});
-
-// ==================== UPDATE PREFERENCES ====================
-router.put('/preferences', protect, async (req, res) => {
-    try {
-        const { darkMode, emailNotifications, pushNotifications, studyReminderTime } = req.body;
-
-        if (!req.user.preferences) req.user.preferences = {};
-
-        if (darkMode !== undefined) req.user.preferences.darkMode = darkMode;
-        if (emailNotifications !== undefined) req.user.preferences.emailNotifications = emailNotifications;
-        if (pushNotifications !== undefined) req.user.preferences.pushNotifications = pushNotifications;
-        if (studyReminderTime) req.user.preferences.studyReminderTime = studyReminderTime;
-
-        await req.user.save();
-
-        res.json({ success: true, preferences: req.user.preferences });
-    } catch (error) {
-        console.error('❌ Update preferences error:', error);
-        res.status(500).json({ error: 'Failed to update preferences' });
-    }
-});
-
-// ==================== DELETE ACCOUNT ====================
-router.delete('/account', protect, async (req, res) => {
-    try {
-        await Notification.deleteMany({ user: req.user._id });
-        await User.findByIdAndDelete(req.user._id);
-        console.log('🗑️ Account deleted:', req.user.username);
-
-        res.json({ success: true, message: 'Account deleted successfully.' });
-    } catch (error) {
-        console.error('❌ Delete account error:', error);
-        res.status(500).json({ error: 'Failed to delete account' });
-    }
-});
-
-module.exports = router;
+        res
