@@ -107,6 +107,11 @@ const userSchema = new mongoose.Schema({
     sessionToken: String,
     sessionExpires: Date,
     
+    // ==================== PENDING VERIFICATION FIELDS (NEW) ====================
+    pendingVerificationCode: { type: String, default: null },        // 6-digit code for device verification
+    pendingVerificationDeviceId: { type: String, default: null },    // Device ID awaiting verification
+    pendingVerificationExpires: { type: Date, default: null },       // Expiry time for verification code
+    
     // Additional payments array for compatibility
     payments: [{
         amount: Number,
@@ -129,6 +134,96 @@ userSchema.pre('save', async function(next) {
 // Compare password method
 userSchema.methods.comparePassword = async function(candidatePassword) {
     return bcrypt.compare(candidatePassword, this.password);
+};
+
+// ==================== VERIFICATION METHODS (NEW) ====================
+// Method to generate pending verification code
+userSchema.methods.generatePendingVerificationCode = function(deviceId) {
+    // Generate 6-digit random code
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const expires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes expiry
+    
+    this.pendingVerificationCode = code;
+    this.pendingVerificationDeviceId = deviceId;
+    this.pendingVerificationExpires = expires;
+    
+    return code;
+};
+
+// Method to verify pending device code
+userSchema.methods.verifyPendingCode = function(code, deviceId) {
+    // Check if code exists and matches
+    if (!this.pendingVerificationCode || !this.pendingVerificationDeviceId) {
+        return { valid: false, error: 'No pending verification found' };
+    }
+    
+    // Check if expired
+    if (this.pendingVerificationExpires && new Date() > this.pendingVerificationExpires) {
+        return { valid: false, error: 'Verification code has expired' };
+    }
+    
+    // Check if code matches
+    if (this.pendingVerificationCode !== code) {
+        return { valid: false, error: 'Invalid verification code' };
+    }
+    
+    // Check if device matches
+    if (this.pendingVerificationDeviceId !== deviceId) {
+        return { valid: false, error: 'Device mismatch' };
+    }
+    
+    return { valid: true };
+};
+
+// Method to clear pending verification
+userSchema.methods.clearPendingVerification = function() {
+    this.pendingVerificationCode = null;
+    this.pendingVerificationDeviceId = null;
+    this.pendingVerificationExpires = null;
+};
+
+// Method to add verified device
+userSchema.methods.addVerifiedDevice = function(deviceId, deviceName, browser) {
+    if (!this.verifiedDevices) this.verifiedDevices = [];
+    
+    // Check if device already exists
+    const existingDevice = this.verifiedDevices.find(d => d.deviceId === deviceId);
+    if (existingDevice) {
+        existingDevice.lastLogin = new Date();
+        existingDevice.verified = true;
+        return existingDevice;
+    }
+    
+    // Add new device
+    const newDevice = {
+        deviceId,
+        deviceName: deviceName || 'Unknown Device',
+        browser: browser || 'Unknown Browser',
+        lastLogin: new Date(),
+        verified: true
+    };
+    
+    this.verifiedDevices.push(newDevice);
+    this.currentDeviceId = deviceId;
+    
+    return newDevice;
+};
+
+// Method to check if device is verified
+userSchema.methods.isDeviceVerified = function(deviceId) {
+    if (!this.verifiedDevices || this.verifiedDevices.length === 0) return false;
+    return this.verifiedDevices.some(d => d.deviceId === deviceId && d.verified === true);
+};
+
+// Method to get device verification status
+userSchema.methods.getDeviceStatus = function(deviceId) {
+    if (!deviceId) return { verified: false, error: 'No device ID provided' };
+    const device = this.verifiedDevices?.find(d => d.deviceId === deviceId);
+    return {
+        verified: !!device,
+        deviceInfo: device || null,
+        requiresVerification: !device && this.verifiedDevices?.length > 0
+    };
 };
 
 // Virtual to check if premium is active and not expired
