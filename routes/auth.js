@@ -1,5 +1,6 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const Coupon = require('../models/Coupon');
@@ -9,6 +10,11 @@ const router = express.Router();
 
 const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
+};
+
+// Generate email verification token
+const generateVerificationToken = () => {
+    return crypto.randomBytes(32).toString('hex');
 };
 
 // ==================== REGISTER WITH PLAN ====================
@@ -67,6 +73,14 @@ router.post('/register', async (req, res) => {
             premiumExpiresAt = expiry;
         }
 
+        // Generate email verification token if email provided
+        let emailVerificationToken = null;
+        let emailVerificationExpires = null;
+        if (email) {
+            emailVerificationToken = generateVerificationToken();
+            emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+        }
+
         // Create user
         const user = await User.create({
             fullName,
@@ -111,7 +125,16 @@ router.post('/register', async (req, res) => {
             isPremium: isPremium,
             planExpiresAt: planExpiresAt,
             premiumExpiresAt: premiumExpiresAt,
-            freeCoursesTaken: []
+            freeCoursesTaken: [],
+            // Email verification fields
+            emailVerified: !email, // If no email provided, consider verified
+            emailVerificationToken: emailVerificationToken,
+            emailVerificationExpires: emailVerificationExpires,
+            // Device verification
+            verifiedDevices: [],
+            lastActivity: new Date(),
+            sessionToken: null,
+            sessionExpires: null
         });
 
         // After user creation, handle coupon if provided
@@ -177,6 +200,21 @@ router.post('/register', async (req, res) => {
             console.log('Welcome notification failed:', notifError.message);
         }
 
+        // Send verification email if email provided
+        if (email && emailVerificationToken) {
+            // In production, send actual email here
+            console.log(`📧 Verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${emailVerificationToken}`);
+            
+            // Create notification about email verification
+            await Notification.create({
+                user: user._id,
+                title: '📧 Verify Your Email',
+                message: `Please verify your email address to secure your account. Check your inbox for the verification link.`,
+                type: 'info',
+                isRead: false
+            });
+        }
+
         const token = generateToken(user._id);
         console.log(`✅ New user registered: ${user.username} | Plan: ${plan} | Coupon: ${couponApplied ? 'Applied' : 'None'}`);
 
@@ -186,6 +224,7 @@ router.post('/register', async (req, res) => {
             requiresPayment: plan !== 'free' && !couponApplied,
             plan: plan,
             couponApplied: couponApplied,
+            emailVerificationRequired: email && !user.emailVerified,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -215,7 +254,8 @@ router.post('/register', async (req, res) => {
                 isPremium: user.isPremium,
                 planType: user.planType,
                 plan: user.plan,
-                planExpiry: user.planExpiresAt || user.premiumExpiresAt
+                planExpiry: user.planExpiresAt || user.premiumExpiresAt,
+                emailVerified: user.emailVerified
             }
         });
 
@@ -231,7 +271,7 @@ router.post('/register', async (req, res) => {
 // ==================== LOGIN ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, password } = req.body;
+        const { username, password, deviceInfo } = req.body;
 
         if (!username || !password) {
             return res.status(400).json({ error: 'Please provide username and password' });
@@ -243,6 +283,16 @@ router.post('/login', async (req, res) => {
         const isMatch = await user.comparePassword(password);
         if (!isMatch) return res.status(401).json({ error: 'Invalid username or password' });
 
+        // Check if email is verified (only if email exists)
+        if (user.email && !user.emailVerified) {
+            return res.status(403).json({ 
+                error: 'Email not verified', 
+                message: 'Please verify your email before logging in. Check your inbox for the verification link.',
+                requiresVerification: true,
+                email: user.email
+            });
+        }
+
         // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
@@ -253,9 +303,33 @@ router.post('/login', async (req, res) => {
             averageScore = Math.round(sumOfPercentages / user.scores.length);
         }
 
-        // Update last login
+        // Update last login and activity
         user.lastLogin = new Date();
         user.lastActive = new Date();
+        user.lastActivity = new Date();
+
+        // Track device if deviceInfo provided
+        if (deviceInfo) {
+            const deviceId = deviceInfo.deviceId || crypto.randomBytes(16).toString('hex');
+            const existingDevice = user.verifiedDevices.find(d => d.deviceId === deviceId);
+            
+            if (!existingDevice) {
+                user.verifiedDevices.push({
+                    deviceId: deviceId,
+                    deviceName: deviceInfo.deviceName || 'Unknown Device',
+                    browser: deviceInfo.browser || 'Unknown Browser',
+                    lastLogin: new Date(),
+                    verified: true
+                });
+            } else {
+                existingDevice.lastLogin = new Date();
+            }
+        }
+
+        // Generate session token
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        user.sessionToken = sessionToken;
+        user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
 
         // Check if payment expired
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
@@ -278,6 +352,7 @@ router.post('/login', async (req, res) => {
         res.json({
             success: true,
             token,
+            sessionToken: sessionToken,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -311,7 +386,9 @@ router.post('/login', async (req, res) => {
                 planType: user.planType || 'free',
                 plan: user.plan || 'free',
                 planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
-                freeCoursesTaken: user.freeCoursesTaken || []
+                freeCoursesTaken: user.freeCoursesTaken || [],
+                emailVerified: user.emailVerified,
+                verifiedDevices: user.verifiedDevices
             }
         });
 
@@ -321,11 +398,163 @@ router.post('/login', async (req, res) => {
     }
 });
 
+// ==================== VERIFY EMAIL ====================
+router.post('/verify-email', async (req, res) => {
+    try {
+        const { token } = req.body;
+        
+        if (!token) {
+            return res.status(400).json({ error: 'Verification token is required' });
+        }
+        
+        const user = await User.findOne({ 
+            emailVerificationToken: token,
+            emailVerificationExpires: { $gt: new Date() }
+        });
+        
+        if (!user) {
+            return res.status(400).json({ error: 'Invalid or expired verification token' });
+        }
+        
+        user.emailVerified = true;
+        user.emailVerificationToken = null;
+        user.emailVerificationExpires = null;
+        await user.save();
+        
+        // Send welcome notification
+        await Notification.create({
+            user: user._id,
+            title: '✅ Email Verified!',
+            message: 'Your email has been successfully verified. Your account is now fully secured.',
+            type: 'success',
+            isRead: false
+        });
+        
+        console.log(`✅ Email verified for: ${user.username}`);
+        
+        res.json({ 
+            success: true, 
+            message: 'Email verified successfully. You can now log in.'
+        });
+        
+    } catch (error) {
+        console.error('❌ Email verification error:', error);
+        res.status(500).json({ error: 'Failed to verify email' });
+    }
+});
+
+// ==================== RESEND VERIFICATION EMAIL ====================
+router.post('/resend-verification', async (req, res) => {
+    try {
+        const { email } = req.body;
+        
+        if (!email) {
+            return res.status(400).json({ error: 'Email is required' });
+        }
+        
+        const user = await User.findOne({ email: email.toLowerCase() });
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        if (user.emailVerified) {
+            return res.status(400).json({ error: 'Email already verified' });
+        }
+        
+        // Generate new verification token
+        const verificationToken = generateVerificationToken();
+        user.emailVerificationToken = verificationToken;
+        user.emailVerificationExpires = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        await user.save();
+        
+        // In production, send actual email here
+        console.log(`📧 New verification link for ${email}: https://oau-exam-cbt-practice.vercel.app/verify-email?token=${verificationToken}`);
+        
+        res.json({ 
+            success: true, 
+            message: 'Verification email sent. Please check your inbox.'
+        });
+        
+    } catch (error) {
+        console.error('❌ Resend verification error:', error);
+        res.status(500).json({ error: 'Failed to resend verification email' });
+    }
+});
+
+// ==================== GET VERIFIED DEVICES ====================
+router.get('/devices', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id).select('verifiedDevices');
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        res.json({
+            success: true,
+            devices: user.verifiedDevices || []
+        });
+        
+    } catch (error) {
+        console.error('❌ Get devices error:', error);
+        res.status(500).json({ error: 'Failed to fetch devices' });
+    }
+});
+
+// ==================== REMOVE DEVICE ====================
+router.delete('/devices/:deviceId', protect, async (req, res) => {
+    try {
+        const { deviceId } = req.params;
+        
+        const user = await User.findById(req.user._id);
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        user.verifiedDevices = user.verifiedDevices.filter(d => d.deviceId !== deviceId);
+        await user.save();
+        
+        res.json({
+            success: true,
+            message: 'Device removed successfully'
+        });
+        
+    } catch (error) {
+        console.error('❌ Remove device error:', error);
+        res.status(500).json({ error: 'Failed to remove device' });
+    }
+});
+
+// ==================== LOGOUT (Invalidate session) ====================
+router.post('/logout', protect, async (req, res) => {
+    try {
+        const user = await User.findById(req.user._id);
+        
+        if (user) {
+            user.sessionToken = null;
+            user.sessionExpires = null;
+            await user.save();
+        }
+        
+        res.json({ success: true, message: 'Logged out successfully' });
+        
+    } catch (error) {
+        console.error('❌ Logout error:', error);
+        res.status(500).json({ error: 'Failed to logout' });
+    }
+});
+
 // ==================== GET CURRENT USER ====================
 router.get('/me', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id).select('-password -securityAnswer');
         if (!user) return res.status(404).json({ error: 'User not found' });
+
+        // Update last activity
+        user.lastActivity = new Date();
+        await user.save();
 
         // Check payment expiry
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
@@ -390,7 +619,9 @@ router.get('/me', protect, async (req, res) => {
                 planType: user.planType || 'free',
                 plan: user.plan || 'free',
                 planExpiry: planExpiry,
-                freeCoursesTaken: user.freeCoursesTaken || []
+                freeCoursesTaken: user.freeCoursesTaken || [],
+                emailVerified: user.emailVerified || false,
+                verifiedDevices: user.verifiedDevices || []
             }
         });
 
