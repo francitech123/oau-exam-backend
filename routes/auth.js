@@ -84,7 +84,7 @@ router.post('/register', async (req, res) => {
         const userAgent = req.headers['user-agent'] || 'Unknown';
         const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
         const deviceId = generateDeviceId(userAgent, ip);
-        const sessionToken = crypto.randomBytes(32).toString('hex');
+        const sessionTokenValue = crypto.randomBytes(32).toString('hex');
 
         const user = await User.create({
             fullName,
@@ -140,7 +140,7 @@ router.post('/register', async (req, res) => {
                 verified: true
             }],
             currentDeviceId: deviceId,
-            sessionToken: sessionToken,
+            sessionToken: sessionTokenValue,
             sessionExpires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
             lastActivity: new Date()
         });
@@ -207,13 +207,13 @@ router.post('/register', async (req, res) => {
             });
         }
 
-        const token = generateToken(user._id);
+        const authToken = generateToken(user._id);
         console.log(`✅ New user registered: ${user.username} | Device ID: ${deviceId.substring(0, 10)}...`);
 
         res.status(201).json({
             success: true,
-            token,
-            sessionToken: sessionToken,
+            token: authToken,
+            sessionToken: sessionTokenValue,
             requiresPayment: plan !== 'free' && !couponApplied,
             plan: plan,
             couponApplied: couponApplied,
@@ -381,12 +381,12 @@ router.post('/login', async (req, res) => {
 
         await user.save();
 
-        const token = generateToken(user._id);
+        const authToken = generateToken(user._id);
         console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}... | Session: ${newSessionToken.substring(0, 10)}...`);
 
         res.json({
             success: true,
-            token,
+            token: authToken,
             sessionToken: newSessionToken,
             deviceId: currentDeviceId,
             isNewDevice: isNewDevice,
@@ -493,12 +493,12 @@ router.post('/verify-email', async (req, res) => {
         
         console.log(`✅ Email verified for: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}...`);
         
-        const token = generateToken(user._id);
+        const authToken = generateToken(user._id);
         
         res.json({ 
             success: true, 
             message: 'Email verified successfully. You can now log in.',
-            token: token,
+            token: authToken,
             sessionToken: newSessionToken,
             deviceId: currentDeviceId,
             user: {
