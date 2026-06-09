@@ -133,7 +133,10 @@ router.post('/register', async (req, res) => {
             currentDeviceId: deviceId,
             sessionToken: sessionTokenValue,
             sessionExpires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-            lastActivity: new Date()
+            lastActivity: new Date(),
+            pendingVerificationCode: null,
+            pendingVerificationDeviceId: null,
+            pendingVerificationExpires: null
         });
 
         let couponApplied = false;
@@ -240,7 +243,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Supports Username OR Email) ====================
+// ==================== LOGIN ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password, deviceInfo } = req.body;
@@ -280,7 +283,7 @@ router.post('/login', async (req, res) => {
             const verificationCode = generateVerificationCode();
             user.pendingVerificationCode = verificationCode;
             user.pendingVerificationDeviceId = currentDeviceId;
-            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
+            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
             await user.save();
             
             // Send verification code to the currently logged in device via notification
@@ -306,7 +309,6 @@ router.post('/login', async (req, res) => {
         }
         
         // If user has NO active session (logged out everywhere), allow login directly
-        // This handles the case where user logged out and needs to log back in
         if (!hasActiveSession) {
             console.log(`✅ User has no active sessions, allowing direct login: ${user.username}`);
         }
@@ -365,7 +367,7 @@ router.post('/login', async (req, res) => {
         await user.save();
 
         const authToken = generateToken(user._id);
-        console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}... | HasActiveSession: ${hasActiveSession}`);
+        console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}...`);
 
         res.json({
             success: true,
@@ -413,62 +415,6 @@ router.post('/login', async (req, res) => {
     } catch (error) {
         console.error('❌ Login error:', error);
         res.status(500).json({ error: 'Login failed. Please try again.' });
-    }
-});
-
-// ==================== RESEND VERIFICATION CODE ====================
-router.post('/resend-verification-code', async (req, res) => {
-    try {
-        const { username, deviceId } = req.body;
-        
-        if (!username || !deviceId) {
-            return res.status(400).json({ error: 'Username and device ID required' });
-        }
-        
-        const user = await User.findOne({ username: username.toLowerCase() });
-        
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-        
-        // Check if there's a pending verification for this device
-        if (user.pendingVerificationDeviceId !== deviceId) {
-            return res.status(400).json({ error: 'No pending verification for this device' });
-        }
-        
-        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
-            // Generate new code
-            const verificationCode = generateVerificationCode();
-            user.pendingVerificationCode = verificationCode;
-            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
-            await user.save();
-            
-            // Send new code via notification
-            await Notification.create({
-                user: user._id,
-                title: '🔐 New Verification Code',
-                message: `Your new verification code is: **${verificationCode}**\n\nCode expires in 10 minutes.`,
-                type: 'info',
-                isRead: false
-            });
-            
-            return res.json({ success: true, message: 'New verification code sent to your logged in device' });
-        }
-        
-        // Resend existing code
-        await Notification.create({
-            user: user._id,
-            title: '🔐 Verification Code (Resent)',
-            message: `Your verification code is: **${user.pendingVerificationCode}**\n\nCode expires in ${Math.ceil((user.pendingVerificationExpires - new Date()) / 60000)} minutes.`,
-            type: 'info',
-            isRead: false
-        });
-        
-        res.json({ success: true, message: 'Verification code resent to your logged in device' });
-        
-    } catch (error) {
-        console.error('❌ Resend code error:', error);
-        res.status(500).json({ error: 'Failed to resend verification code' });
     }
 });
 
@@ -560,7 +506,63 @@ router.post('/verify-device', async (req, res) => {
         
     } catch (error) {
         console.error('❌ Device verification error:', error);
-        res.status(500).json({ error: 'Failed to verify device' });
+        res.status(500).json({ error: 'Failed to verify device: ' + error.message });
+    }
+});
+
+// ==================== RESEND VERIFICATION CODE ====================
+router.post('/resend-verification-code', async (req, res) => {
+    try {
+        const { username, deviceId } = req.body;
+        
+        if (!username || !deviceId) {
+            return res.status(400).json({ error: 'Username and device ID required' });
+        }
+        
+        const user = await User.findOne({ username: username.toLowerCase() });
+        
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        // Check if there's a pending verification for this device
+        if (user.pendingVerificationDeviceId !== deviceId) {
+            return res.status(400).json({ error: 'No pending verification for this device' });
+        }
+        
+        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
+            // Generate new code
+            const verificationCode = generateVerificationCode();
+            user.pendingVerificationCode = verificationCode;
+            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
+            await user.save();
+            
+            // Send new code via notification
+            await Notification.create({
+                user: user._id,
+                title: '🔐 New Verification Code',
+                message: `Your new verification code is: **${verificationCode}**\n\nCode expires in 10 minutes.`,
+                type: 'info',
+                isRead: false
+            });
+            
+            return res.json({ success: true, message: 'New verification code sent to your logged in device' });
+        }
+        
+        // Resend existing code
+        await Notification.create({
+            user: user._id,
+            title: '🔐 Verification Code (Resent)',
+            message: `Your verification code is: **${user.pendingVerificationCode}**\n\nCode expires in ${Math.ceil((user.pendingVerificationExpires - new Date()) / 60000)} minutes.`,
+            type: 'info',
+            isRead: false
+        });
+        
+        res.json({ success: true, message: 'Verification code resent to your logged in device' });
+        
+    } catch (error) {
+        console.error('❌ Resend code error:', error);
+        res.status(500).json({ error: 'Failed to resend verification code' });
     }
 });
 
@@ -615,7 +617,7 @@ router.delete('/devices/:deviceId', protect, async (req, res) => {
     }
 });
 
-// ==================== LOGOUT (Clear session) ====================
+// ==================== LOGOUT ====================
 router.post('/logout', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id);
