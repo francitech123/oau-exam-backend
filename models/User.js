@@ -14,11 +14,11 @@ const userSchema = new mongoose.Schema({
     hasProfilePicture: { type: Boolean, default: false },
     isAdmin: { type: Boolean, default: false },
 
-     // In models/User.js
-   isPremium: { type: Boolean, default: false },
-   premiumExpiry: { type: Date },
-   premiumPlan: { type: String, default: '' },
-   premiumActivatedAt: { type: Date }
+    // ==================== PREMIUM FIELDS ====================
+    isPremium: { type: Boolean, default: false },
+    premiumExpiry: { type: Date },
+    premiumPlan: { type: String, default: '' },
+    premiumActivatedAt: { type: Date },
     
     // ==================== SESSION MANAGEMENT ====================
     sessionToken: { type: String, default: '' },
@@ -93,6 +93,8 @@ userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
 userSchema.index({ leaderboardRank: 1 });
 userSchema.index({ examsTaken: -1 });
+userSchema.index({ isPremium: 1 }); // Added index for premium queries
+userSchema.index({ premiumExpiry: 1 }); // Added index for expiry checks
 
 // ==================== PRE-SAVE HOOK: Hash Password ====================
 userSchema.pre('save', async function(next) {
@@ -159,6 +161,22 @@ userSchema.methods.extendSession = async function() {
     return await this.save();
 };
 
+// Check if premium is active
+userSchema.methods.isPremiumActive = function() {
+    if (!this.isPremium) return false;
+    if (!this.premiumExpiry) return false;
+    return new Date() < new Date(this.premiumExpiry);
+};
+
+// Get premium days remaining
+userSchema.methods.getPremiumDaysLeft = function() {
+    if (!this.isPremiumActive()) return 0;
+    const now = new Date();
+    const expiry = new Date(this.premiumExpiry);
+    const diffTime = expiry - now;
+    return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+};
+
 // ==================== STATIC METHODS ====================
 
 // Find by username or email
@@ -174,7 +192,7 @@ userSchema.statics.findByLogin = async function(login) {
 // Get top users by exams taken
 userSchema.statics.getLeaderboard = async function(limit = 20) {
     return await this.find()
-        .select('fullName username faculty level examsTaken currentStreak profilePicture')
+        .select('fullName username faculty level examsTaken currentStreak profilePicture isPremium')
         .sort({ examsTaken: -1, currentStreak: -1 })
         .limit(limit);
 };
@@ -184,6 +202,22 @@ userSchema.statics.cleanExpiredSessions = async function() {
     const result = await this.updateMany(
         { sessionExpiry: { $lt: new Date() }, sessionToken: { $ne: '' } },
         { sessionToken: '', sessionExpiry: null }
+    );
+    return result.modifiedCount;
+};
+
+// Clean expired premium subscriptions
+userSchema.statics.cleanExpiredPremium = async function() {
+    const result = await this.updateMany(
+        { 
+            isPremium: true, 
+            premiumExpiry: { $lt: new Date() } 
+        },
+        { 
+            isPremium: false,
+            premiumPlan: '',
+            premiumActivatedAt: null
+        }
     );
     return result.modifiedCount;
 };
