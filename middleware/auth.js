@@ -1,263 +1,109 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-// ==================== MAIN PROTECT MIDDLEWARE ====================
 const protect = async (req, res, next) => {
     let token;
-    
+
+    // Get token from Authorization header
     if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
-        try {
-            token = req.headers.authorization.split(' ')[1];
-            
-            const decoded = jwt.verify(token, process.env.JWT_SECRET);
-            
-            const user = await User.findById(decoded.id).select('-password');
-            
-            if (!user) {
-                return res.status(401).json({ error: 'User not found' });
-            }
-            
-            // Check if session is still valid
-            const sessionToken = req.headers['x-session-token'];
-            if (user.sessionToken && sessionToken !== user.sessionToken) {
-                return res.status(401).json({ 
-                    error: 'Session expired. You have been logged out from another device.',
-                    sessionValid: false,
-                    requiresReauth: true
-                });
-            }
-            
-            if (user.sessionExpires && new Date() > user.sessionExpires) {
-                return res.status(401).json({ 
-                    error: 'Session expired. Please login again.',
-                    sessionValid: false
-                });
-            }
-            
-            // Update streak and last active
-            const today = new Date().toDateString();
-            const lastActive = user.lastActive?.toDateString();
-            
-            if (lastActive !== today) {
-                const yesterday = new Date();
-                yesterday.setDate(yesterday.getDate() - 1);
-                if (lastActive === yesterday.toDateString()) {
-                    user.currentStreak += 1;
-                    if (user.currentStreak > user.longestStreak) {
-                        user.longestStreak = user.currentStreak;
-                    }
-                } else if (lastActive !== today && lastActive !== yesterday.toDateString()) {
-                    user.currentStreak = 1;
-                }
-                user.lastActive = new Date();
-                await user.save();
-            }
-            
-            req.user = user;
-            next();
-        } catch (error) {
-            console.error('Auth error:', error);
-            return res.status(401).json({ error: 'Not authorized, token failed' });
-        }
+        token = req.headers.authorization.split(' ')[1];
     }
-    
+
+    // Check if token exists
     if (!token) {
-        return res.status(401).json({ error: 'Not authorized, no token' });
+        return res.status(401).json({ 
+            error: 'Not authorized. Please login.',
+            code: 'NO_TOKEN'
+        });
     }
-};
 
-// ==================== EXPORTED PROTECT MIDDLEWARE (Alternative export style) ====================
-exports.protect = async (req, res, next) => {
     try {
-        let token;
-        if (req.headers.authorization?.startsWith('Bearer')) {
-            token = req.headers.authorization.split(' ')[1];
-        }
-
-        if (!token) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
+        // Verify JWT
         const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        req.user = await User.findById(decoded.id).select('-password');
         
-        if (!req.user) {
-            return res.status(401).json({ error: 'User not found' });
-        }
-
-        // Check session validity
-        const sessionToken = req.headers['x-session-token'];
-        if (req.user.sessionToken && sessionToken !== req.user.sessionToken) {
-            return res.status(401).json({ 
-                error: 'Session expired. You have been logged out from another device.',
-                sessionValid: false,
-                requiresReauth: true
-            });
-        }
+        // Find user by ID
+        const user = await User.findById(decoded.id).select('-password -securityAnswer');
         
-        if (req.user.sessionExpires && new Date() > req.user.sessionExpires) {
+        if (!user) {
             return res.status(401).json({ 
-                error: 'Session expired. Please login again.',
-                sessionValid: false
+                error: 'User not found. Please login again.',
+                code: 'USER_NOT_FOUND'
             });
         }
 
-        // Update streak and last active
-        const today = new Date().toDateString();
-        const lastActive = req.user.lastActive?.toDateString();
-        
-        if (lastActive !== today) {
-            const yesterday = new Date();
-            yesterday.setDate(yesterday.getDate() - 1);
-            if (lastActive === yesterday.toDateString()) {
-                req.user.currentStreak += 1;
-                if (req.user.currentStreak > req.user.longestStreak) {
-                    req.user.longestStreak = req.user.currentStreak;
-                }
-            } else if (lastActive !== today && lastActive !== yesterday.toDateString()) {
-                req.user.currentStreak = 1;
+        // ==================== SESSION VALIDATION ====================
+        // Only check if BOTH user has sessionToken AND JWT has sessionToken
+        // This handles new users and old users who haven't logged in since the update
+        if (user.sessionToken && decoded.sessionToken) {
+            // Both exist - verify they match
+            if (user.sessionToken !== decoded.sessionToken) {
+                console.log('❌ Session mismatch for:', user.username);
+                return res.status(401).json({ 
+                    error: 'Your account was logged in on another device. You have been logged out. Please login again.',
+                    code: 'SESSION_INVALIDATED'
+                });
             }
-            req.user.lastActive = new Date();
-            await req.user.save();
         }
 
-        next();
-    } catch (error) {
-        console.error('Auth error:', error);
-        return res.status(401).json({ error: 'Not authorized' });
-    }
-};
-
-// ==================== ADMIN PROTECT MIDDLEWARE ====================
-const adminProtect = async (req, res, next) => {
-    await protect(req, res, async () => {
-        if (req.user && req.user.isAdmin) {
-            next();
-        } else {
-            res.status(403).json({ error: 'Access denied. Admin only.' });
-        }
-    });
-};
-
-// ==================== CEO PROTECT MIDDLEWARE ====================
-const ceoProtect = async (req, res, next) => {
-    await protect(req, res, async () => {
-        if (req.user && req.user.isCEO) {
-            next();
-        } else {
-            res.status(403).json({ error: 'Access denied. CEO only.' });
-        }
-    });
-};
-
-// ==================== DEVICE VERIFICATION MIDDLEWARE ====================
-const verifyDevice = async (req, res, next) => {
-    try {
-        const deviceId = req.headers['x-device-id'] || req.body.deviceId;
-        
-        if (!deviceId) {
-            // New device, require verification for login
-            req.needsVerification = true;
-            return next();
-        }
-        
-        const user = req.user;
-        
-        if (!user) {
-            return res.status(401).json({ error: 'User not authenticated' });
-        }
-        
-        const isVerified = user.isDeviceVerified(deviceId);
-        
-        if (!isVerified && user.verifiedDevices && user.verifiedDevices.length > 0) {
-            return res.status(403).json({
-                error: 'New device detected. Please verify your identity.',
-                requiresVerification: true,
-                deviceId: deviceId,
-                deviceName: req.headers['x-device-name'] || 'Unknown Device'
-            });
-        }
-        
-        next();
-    } catch (error) {
-        console.error('Device verification error:', error);
-        next();
-    }
-};
-
-// ==================== SESSION VALIDATION MIDDLEWARE ====================
-const validateSession = async (req, res, next) => {
-    try {
-        const token = req.headers.authorization?.split(' ')[1];
-        const sessionToken = req.headers['x-session-token'];
-        
-        if (!token || !sessionToken) {
-            return res.status(401).json({ error: 'Session validation failed' });
-        }
-        
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        const user = await User.findById(decoded.id);
-        
-        if (!user) {
-            return res.status(401).json({ error: 'User not found' });
-        }
-        
-        if (user.sessionToken !== sessionToken) {
+        // ==================== SESSION EXPIRY CHECK ====================
+        if (user.sessionExpiry && new Date() > new Date(user.sessionExpiry)) {
+            console.log('⏰ Session expired for:', user.username);
+            // Clear expired session
+            user.sessionToken = '';
+            user.sessionExpiry = null;
+            await user.save();
+            
             return res.status(401).json({ 
-                error: 'Session expired. You have been logged out from another device.',
-                sessionValid: false
+                error: 'Session expired due to inactivity. Please login again.',
+                code: 'SESSION_EXPIRED'
             });
         }
+
+        // ==================== UPDATE ACTIVITY ====================
+        user.lastActive = new Date();
         
-        if (user.sessionExpires && new Date() > user.sessionExpires) {
-            return res.status(401).json({ 
-                error: 'Session expired. Please login again.',
-                sessionValid: false
-            });
+        // Extend session expiry by 24 hours from now (only if session exists)
+        if (user.sessionExpiry) {
+            user.sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
         }
         
+        await user.save();
+
+        // Attach user to request object
         req.user = user;
         next();
+
     } catch (error) {
-        return res.status(401).json({ error: 'Invalid session' });
+        console.error('🔒 Auth middleware error:', error.name, '-', error.message);
+        
+        // Handle specific JWT errors
+        if (error.name === 'TokenExpiredError') {
+            return res.status(401).json({ 
+                error: 'Your session has expired. Please login again.',
+                code: 'TOKEN_EXPIRED'
+            });
+        }
+        
+        if (error.name === 'JsonWebTokenError') {
+            return res.status(401).json({ 
+                error: 'Invalid session. Please login again.',
+                code: 'INVALID_TOKEN'
+            });
+        }
+        
+        if (error.name === 'NotBeforeError') {
+            return res.status(401).json({ 
+                error: 'Session not yet active. Please try again.',
+                code: 'TOKEN_NOT_ACTIVE'
+            });
+        }
+        
+        // Generic error
+        return res.status(401).json({ 
+            error: 'Not authorized. Please login again.',
+            code: 'AUTH_FAILED'
+        });
     }
 };
 
-// ==================== PREMIUM ACCESS MIDDLEWARE ====================
-const requirePremium = async (req, res, next) => {
-    await protect(req, res, async () => {
-        if (req.user && req.user.isActivePremium) {
-            next();
-        } else {
-            res.status(403).json({ 
-                error: 'Premium subscription required for this feature',
-                requiresPremium: true,
-                upgradeUrl: '/payment'
-            });
-        }
-    });
-};
-
-// ==================== RATE LIMIT BYPASS FOR PREMIUM ====================
-const checkRateLimit = (freeLimit, premiumLimit) => {
-    return async (req, res, next) => {
-        const user = req.user;
-        const limit = user && user.isActivePremium ? premiumLimit : freeLimit;
-        
-        // You can implement actual rate limiting logic here
-        // For now, just pass through
-        req.rateLimit = limit;
-        next();
-    };
-};
-
-// ==================== EXPORT ALL MIDDLEWARES ====================
-module.exports = { 
-    protect,           // Main protect middleware (named export)
-    adminProtect,      // Admin only access
-    ceoProtect,        // CEO only access
-    verifyDevice,      // Device verification middleware
-    validateSession,   // Session validation middleware
-    requirePremium,    // Premium access middleware
-    checkRateLimit     // Rate limiting middleware
-};
+module.exports = { protect };
