@@ -14,6 +14,12 @@ const userSchema = new mongoose.Schema({
     hasProfilePicture: { type: Boolean, default: false },
     isAdmin: { type: Boolean, default: false },
 
+     // In models/User.js
+   isPremium: { type: Boolean, default: false },
+   premiumExpiry: { type: Date },
+   premiumPlan: { type: String, default: '' },
+   premiumActivatedAt: { type: Date }
+    
     // ==================== SESSION MANAGEMENT ====================
     sessionToken: { type: String, default: '' },
     sessionExpiry: { type: Date, default: null },
