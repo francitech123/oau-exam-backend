@@ -53,7 +53,7 @@ router.post('/register', async (req, res) => {
 
         // Generate session token for new user
         const sessionToken = crypto.randomBytes(32).toString('hex');
-        const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+        const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
         // Create user
         const user = await User.create({
@@ -144,30 +144,111 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== STEP 1: LOGIN REQUEST (Sends verification code) ====================
+// ==================== LOGIN (Smart Session Detection) ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, password } = req.body;
+        const { username, email, password, deviceInfo } = req.body;
+        const loginValue = username || email;
 
-        if (!username || !password) {
-            return res.status(400).json({ error: 'Please provide username and password' });
+        if (!loginValue || !password) {
+            return res.status(400).json({ error: 'Please provide username/email and password' });
         }
 
-        const user = await User.findOne({ username: username.toLowerCase() });
+        // Find user by username or email
+        let user;
+        if (username) {
+            user = await User.findOne({ username: username.toLowerCase() });
+        } else if (email) {
+            user = await User.findOne({ email: email.toLowerCase() });
+        }
+
         if (!user) {
-            return res.status(401).json({ error: 'Invalid username or password' });
+            return res.status(401).json({ error: 'Invalid username/email or password' });
         }
 
+        // Check password
         const isMatch = await user.comparePassword(password);
         if (!isMatch) {
-            return res.status(401).json({ error: 'Invalid username or password' });
+            return res.status(401).json({ error: 'Invalid username/email or password' });
         }
 
-        // Generate a 6-digit verification code
+        // ==================== SMART SESSION DETECTION ====================
+        // Check if user has an ACTIVE session (not expired) on another device
+        const hasActiveSession = user.sessionToken && 
+                                  user.sessionToken !== '' && 
+                                  user.sessionExpiry && 
+                                  new Date() < new Date(user.sessionExpiry);
+
+        // Calculate average score once (used in both paths)
+        let averageScore = 0;
+        if (user.scores && user.scores.length > 0) {
+            const sum = user.scores.reduce((total, s) => {
+                const pct = s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
+                return total + pct;
+            }, 0);
+            averageScore = Math.round(sum / user.scores.length);
+        }
+
+        // Build user object (used in both paths)
+        const userData = {
+            id: user._id,
+            fullName: user.fullName,
+            username: user.username,
+            email: user.email,
+            faculty: user.faculty,
+            department: user.department,
+            level: user.level,
+            profilePicture: user.profilePicture,
+            hasProfilePicture: user.hasProfilePicture || false,
+            examsTaken: user.examsTaken || 0,
+            testsTaken: user.testsTaken || 0,
+            totalStudyTime: user.totalStudyTime || 0,
+            currentStreak: user.currentStreak || 0,
+            longestStreak: user.longestStreak || 0,
+            averageScore: averageScore,
+            leaderboardRank: user.leaderboardRank || 0,
+            referralCount: user.referralCount || 0,
+            referralLink: user.referralLink || '',
+            scores: user.scores || [],
+            achievements: user.achievements || [],
+            preferences: user.preferences || {},
+            isAdmin: user.isAdmin || false,
+            createdAt: user.createdAt,
+            lastLogin: user.lastLogin
+        };
+
+        // ==================== NO ACTIVE SESSION - DIRECT LOGIN ====================
+        if (!hasActiveSession) {
+            console.log('✅ No active session - Direct login for:', user.username);
+            
+            const sessionToken = crypto.randomBytes(32).toString('hex');
+            const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
+            user.sessionToken = sessionToken;
+            user.sessionExpiry = sessionExpiry;
+            user.verificationCode = '';
+            user.verificationCodeExpiry = null;
+            user.pendingSessionToken = '';
+            user.lastActive = new Date();
+            user.lastLogin = new Date();
+            await user.save();
+
+            const token = generateToken(user._id, sessionToken);
+
+            return res.json({
+                success: true,
+                token,
+                message: 'Login successful',
+                user: userData
+            });
+        }
+
+        // ==================== ACTIVE SESSION EXISTS - REQUIRE VERIFICATION ====================
+        console.log('🔐 Active session exists - Verification required for:', user.username);
+
+        // Generate verification code
         const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
         const verificationCodeExpiry = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-        // Generate pending session token (will be activated after verification)
         const pendingSessionToken = crypto.randomBytes(32).toString('hex');
 
         user.verificationCode = verificationCode;
@@ -175,23 +256,28 @@ router.post('/login', async (req, res) => {
         user.pendingSessionToken = pendingSessionToken;
         await user.save();
 
-        // Send verification code as a notification to the user
-        await Notification.create({
-            user: user._id,
-            title: '🔐 Login Verification Code',
-            message: `Your verification code is: ${verificationCode}. Enter this code on the new device to complete login. This code expires in 10 minutes. If you did not request this, change your password immediately.`,
-            type: 'warning',
-            isRead: false
-        });
+        // Send verification code as notification
+        try {
+            await Notification.create({
+                user: user._id,
+                title: '🔐 New Device Login - Verification Code',
+                message: `A new device is trying to login to your account.\n\nYour verification code is: ${verificationCode}\n\nThis code expires in 10 minutes. If this was NOT you, change your password immediately.`,
+                type: 'warning',
+                isRead: false
+            });
+            console.log('📱 Verification code sent to:', user.username);
+        } catch (notifError) {
+            console.log('Verification notification failed:', notifError.message);
+        }
 
-        console.log('📱 Verification code sent to:', user.username, '| Code:', verificationCode);
-
-        res.json({
-            success: true,
-            message: 'Verification code sent. Check your notifications on your logged-in device.',
+        res.status(403).json({
+            success: false,
             requiresVerification: true,
+            message: 'Verification code sent to your notifications. Check your logged-in device.',
             pendingSessionToken: pendingSessionToken,
-            maskedEmail: user.email ? user.email.replace(/(.{3}).*(@.*)/, '$1***$2') : null
+            username: user.username,
+            maskedEmail: user.email ? user.email.replace(/(.{3}).*(@.*)/, '$1***$2') : null,
+            deviceInfo: deviceInfo || null
         });
 
     } catch (error) {
@@ -200,7 +286,7 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// ==================== STEP 2: VERIFY CODE & COMPLETE LOGIN ====================
+// ==================== VERIFY LOGIN CODE ====================
 router.post('/verify-login', async (req, res) => {
     try {
         const { username, verificationCode, pendingSessionToken } = req.body;
@@ -214,7 +300,7 @@ router.post('/verify-login', async (req, res) => {
             return res.status(401).json({ error: 'User not found' });
         }
 
-        // Check if verification code matches
+        // Check verification code
         if (user.verificationCode !== verificationCode) {
             return res.status(401).json({ error: 'Invalid verification code' });
         }
@@ -228,25 +314,22 @@ router.post('/verify-login', async (req, res) => {
             return res.status(401).json({ error: 'Verification code has expired. Please login again.' });
         }
 
-        // Check if pending session token matches
+        // Check pending session token
         if (user.pendingSessionToken !== pendingSessionToken) {
             return res.status(401).json({ error: 'Invalid session. Please login again.' });
         }
 
-        // VERIFICATION SUCCESSFUL - Activate the new session
-        const sessionToken = pendingSessionToken;
+        // VERIFICATION SUCCESSFUL
         const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-        // Clear verification data and set new session
         user.verificationCode = '';
         user.verificationCodeExpiry = null;
         user.pendingSessionToken = '';
-        user.sessionToken = sessionToken;
+        user.sessionToken = pendingSessionToken;
         user.sessionExpiry = sessionExpiry;
         user.lastActive = new Date();
         user.lastLogin = new Date();
 
-        // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
             const sum = user.scores.reduce((total, s) => {
@@ -258,23 +341,27 @@ router.post('/verify-login', async (req, res) => {
 
         await user.save();
 
-        // Notify user that a new device logged in
-        await Notification.create({
-            user: user._id,
-            title: '📱 New Device Login',
-            message: 'A new device has been authorized to access your account. If this was not you, change your password immediately.',
-            type: 'info',
-            isRead: false
-        });
+        // Notify about new device
+        try {
+            await Notification.create({
+                user: user._id,
+                title: '📱 New Device Authorized',
+                message: 'A new device has been authorized to access your account. If this was not you, change your password immediately.',
+                type: 'info',
+                isRead: false
+            });
+        } catch (notifError) {
+            console.log('Device notification failed:', notifError.message);
+        }
 
-        // Generate JWT
-        const token = generateToken(user._id, sessionToken);
+        const token = generateToken(user._id, pendingSessionToken);
 
-        console.log('✅ Login verified for:', user.username, '| New device authorized');
+        console.log('✅ Login verified for:', user.username);
 
         res.json({
             success: true,
             token,
+            message: 'Login verified successfully',
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -309,11 +396,14 @@ router.post('/verify-login', async (req, res) => {
     }
 });
 
-// ==================== LOGOUT (Invalidate Session) ====================
+// ==================== LOGOUT ====================
 router.post('/logout', protect, async (req, res) => {
     try {
         req.user.sessionToken = '';
         req.user.sessionExpiry = null;
+        req.user.verificationCode = '';
+        req.user.verificationCodeExpiry = null;
+        req.user.pendingSessionToken = '';
         await req.user.save();
         
         console.log('✅ User logged out:', req.user.username);
@@ -323,7 +413,7 @@ router.post('/logout', protect, async (req, res) => {
     }
 });
 
-// ==================== CHECK SESSION (For frontend validation) ====================
+// ==================== CHECK SESSION ====================
 router.get('/check-session', protect, async (req, res) => {
     try {
         res.json({ 
@@ -340,21 +430,19 @@ router.get('/check-session', protect, async (req, res) => {
 router.get('/me', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('-password -securityAnswer -sessionToken');
+            .select('-password -securityAnswer -sessionToken -verificationCode -pendingSessionToken');
 
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        // Calculate average score from all exam scores
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
-            const sumOfPercentages = user.scores.reduce((sum, s) => {
-                const pct = s.percentage || 
-                    (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
-                return sum + pct;
+            const sum = user.scores.reduce((total, s) => {
+                const pct = s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
+                return total + pct;
             }, 0);
-            averageScore = Math.round(sumOfPercentages / user.scores.length);
+            averageScore = Math.round(sum / user.scores.length);
         }
 
         res.json({
@@ -430,7 +518,7 @@ router.post('/forgot-password', async (req, res) => {
     }
 });
 
-// ==================== RESET PASSWORD (WITHOUT LOGIN) ====================
+// ==================== RESET PASSWORD ====================
 router.post('/reset-password', async (req, res) => {
     try {
         const { username, securityQuestion, securityAnswer, newPassword } = req.body;
@@ -461,6 +549,9 @@ router.post('/reset-password', async (req, res) => {
         user.password = newPassword;
         user.sessionToken = '';
         user.sessionExpiry = null;
+        user.verificationCode = '';
+        user.verificationCodeExpiry = null;
+        user.pendingSessionToken = '';
         await user.save();
 
         console.log('✅ Password reset for:', user.username);
@@ -476,7 +567,7 @@ router.post('/reset-password', async (req, res) => {
     }
 });
 
-// ==================== CHANGE PASSWORD (AUTHENTICATED) ====================
+// ==================== CHANGE PASSWORD ====================
 router.post('/change-password', protect, async (req, res) => {
     try {
         const { currentPassword, newPassword } = req.body;
@@ -495,14 +586,15 @@ router.post('/change-password', protect, async (req, res) => {
         }
 
         req.user.password = newPassword;
-        // Generate new session so old devices get logged out
         req.user.sessionToken = crypto.randomBytes(32).toString('hex');
         req.user.sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        req.user.verificationCode = '';
+        req.user.verificationCodeExpiry = null;
+        req.user.pendingSessionToken = '';
         await req.user.save();
 
         console.log('✅ Password changed for:', req.user.username);
 
-        // Return new token
         const token = generateToken(req.user._id, req.user.sessionToken);
 
         res.json({ 
