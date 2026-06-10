@@ -10,7 +10,7 @@ const userSchema = new mongoose.Schema({
     department: { type: String, default: '' },
     level: { type: String, default: '100' },
     profilePicture: { type: String, default: '' },
-    hasProfilePicture: { type: Boolean, default: false },
+    hasProfilePicture: { type: Boolean, default: false },`
     isAdmin: { type: Boolean, default: false },
     examsTaken: { type: Number, default: 0 },
     testsTaken: { type: Number, default: 0 },
@@ -25,6 +25,9 @@ const userSchema = new mongoose.Schema({
     postalCode: { type: String, default: '' },
     lastLogin: { type: Date },
     lastActive: { type: Date },
+    verificationCode: { type: String, default: '' },
+    verificationCodeExpiry: { type: Date },
+    pendingSessionToken: { type: String, default: '' }
     securityQuestion: { type: String, default: '' },
     securityAnswer: { type: String, default: '' },
     studyGoals: {
