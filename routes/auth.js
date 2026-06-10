@@ -232,6 +232,11 @@ router.post('/login', async (req, res) => {
                     email: user.email,
                     faculty: user.faculty,
                     department: user.department,
+                    // In the /me route response
+                    isPremium: user.isPremium || false,
+                    premiumExpiry: user.premiumExpiry,
+                    premiumPlan: user.premiumPlan || '',
+                    premiumActivatedAt: user.premiumActivatedAt,
                     level: user.level,
                     profilePicture: user.profilePicture,
                     hasProfilePicture: user.hasProfilePicture || false,
@@ -478,6 +483,12 @@ router.get('/me', protect, async (req, res) => {
                 isAdmin: user.isAdmin || false,
                 examsTaken: user.examsTaken || 0,
                 testsTaken: user.testsTaken || 0,
+                
+                isPremium: user.isPremium || false,
+                premiumExpiry: user.premiumExpiry,
+                premiumPlan: user.premiumPlan || '',
+                premiumActivatedAt: user.premiumActivatedAt,
+                
                 totalStudyTime: user.totalStudyTime || 0,
                 currentStreak: user.currentStreak || 0,
                 longestStreak: user.longestStreak || 0,
