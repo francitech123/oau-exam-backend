@@ -3,36 +3,29 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
-const Coupon = require('../models/Coupon');
 const { protect } = require('../middleware/auth');
 
 const router = express.Router();
 
-const generateToken = (id) => {
-    return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
+// ==================== GENERATE JWT TOKEN ====================
+const generateToken = (id, sessionToken) => {
+    return jwt.sign(
+        { id, sessionToken }, 
+        process.env.JWT_SECRET, 
+        { expiresIn: '24h' }
+    );
 };
 
-// Generate 6-digit verification code
-const generateVerificationCode = () => {
-    return Math.floor(100000 + Math.random() * 900000).toString();
-};
-
-// Generate device ID from user agent and IP
-const generateDeviceId = (userAgent, ip) => {
-    return crypto.createHash('sha256').update(`${userAgent}-${ip}`).digest('hex');
-};
-
-// ==================== REGISTER WITH PLAN ====================
+// ==================== REGISTER ====================
 router.post('/register', async (req, res) => {
     try {
         const { 
             fullName, username, email, password, 
-            faculty, department, level,
-            securityQuestion, securityAnswer,
-            plan,
-            couponCode
+            faculty, department, level, 
+            securityQuestion, securityAnswer 
         } = req.body;
 
+        // Validate required fields
         if (!fullName || !username || !password || !faculty || !department || !securityQuestion || !securityAnswer) {
             return res.status(400).json({ error: 'All required fields must be filled' });
         }
@@ -41,45 +34,28 @@ router.post('/register', async (req, res) => {
             return res.status(400).json({ error: 'Password must be at least 8 characters' });
         }
 
+        // Check if username exists
         const existingUser = await User.findOne({ username: username.toLowerCase() });
-        if (existingUser) return res.status(400).json({ error: 'Username already exists' });
+        if (existingUser) {
+            return res.status(400).json({ error: 'Username already exists' });
+        }
 
+        // Check if email exists (if provided)
         if (email) {
             const existingEmail = await User.findOne({ email: email.toLowerCase() });
-            if (existingEmail) return res.status(400).json({ error: 'Email already registered' });
+            if (existingEmail) {
+                return res.status(400).json({ error: 'Email already registered' });
+            }
         }
 
+        // Generate unique referral link
         const referralLink = username.toLowerCase() + '-' + Math.random().toString(36).substring(2, 8);
 
-        let paymentStatus = 'inactive';
-        let paymentPlan = 'free';
-        let isPremium = false;
-        let planType = 'free';
-        let planExpiresAt = null;
-        let premiumExpiresAt = null;
-        
-        if (plan === 'semester') {
-            paymentPlan = 'semester';
-            planType = 'semester';
-            const expiry = new Date();
-            expiry.setMonth(expiry.getMonth() + 6);
-            planExpiresAt = expiry;
-            premiumExpiresAt = expiry;
-        } else if (plan === 'full_session') {
-            paymentPlan = 'full_session';
-            planType = 'full_session';
-            const expiry = new Date();
-            expiry.setFullYear(expiry.getFullYear() + 1);
-            planExpiresAt = expiry;
-            premiumExpiresAt = expiry;
-        }
+        // Generate session token for new user
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
 
-        // Get device info from request
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
-        const deviceId = generateDeviceId(userAgent, ip);
-        const sessionTokenValue = crypto.randomBytes(32).toString('hex');
-
+        // Create user
         const user = await User.create({
             fullName,
             username: username.toLowerCase(),
@@ -90,6 +66,8 @@ router.post('/register', async (req, res) => {
             level: level || '100',
             securityQuestion,
             securityAnswer: securityAnswer.toLowerCase(),
+            sessionToken,
+            sessionExpiry,
             lastActive: new Date(),
             lastLogin: new Date(),
             currentStreak: 1,
@@ -108,96 +86,29 @@ router.post('/register', async (req, res) => {
                 emailNotifications: true,
                 pushNotifications: true,
                 studyReminderTime: ''
-            },
-            paymentStatus: paymentStatus,
-            paymentPlan: paymentPlan,
-            paymentAmount: 0,
-            paymentDate: null,
-            paymentExpiry: null,
-            paymentReference: '',
-            paymentMethod: '',
-            paymentHistory: [],
-            plan: planType,
-            planType: planType,
-            isPremium: isPremium,
-            planExpiresAt: planExpiresAt,
-            premiumExpiresAt: premiumExpiresAt,
-            freeCoursesTaken: [],
-            verifiedDevices: [{
-                deviceId: deviceId,
-                deviceName: userAgent.substring(0, 100),
-                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
-                lastLogin: new Date(),
-                verified: true
-            }],
-            currentDeviceId: deviceId,
-            sessionToken: sessionTokenValue,
-            sessionExpires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-            lastActivity: new Date()
+            }
         });
 
-        let couponApplied = false;
-        if (couponCode) {
-            try {
-                const coupon = await Coupon.findOne({ code: couponCode.toUpperCase(), isActive: true });
-                if (coupon && coupon.usedCount < coupon.maxUses) {
-                    coupon.usedCount += 1;
-                    await coupon.save();
-                    user.plan = 'semester';
-                    user.planType = 'premium';
-                    user.isPremium = true;
-                    user.couponUsed = couponCode;
-                    user.paymentStatus = 'active';
-                    user.paymentPlan = 'semester';
-                    const expiry = new Date();
-                    expiry.setMonth(expiry.getMonth() + 6);
-                    user.planExpiresAt = expiry;
-                    user.premiumExpiresAt = expiry;
-                    user.paymentExpiry = expiry;
-                    await user.save();
-                    couponApplied = true;
-                    await Notification.create({
-                        user: user._id,
-                        title: '🎉 Coupon Applied Successfully!',
-                        message: `Your coupon ${couponCode} has been applied. You now have Premium access for 6 months!`,
-                        type: 'success'
-                    });
-                }
-            } catch (couponError) {
-                console.log('Coupon application failed:', couponError.message);
-            }
-        }
-
+        // Create welcome notification
         try {
-            let welcomeMessage = `Welcome ${fullName.split(' ')[0]}! `;
-            if (couponApplied) {
-                welcomeMessage += `Your coupon has been applied! You have Premium access for 6 months. Enjoy unlimited courses, Exam Mode, and AI Assistant.`;
-            } else if (plan === 'free') {
-                welcomeMessage += `You are on the Free plan. Upgrade to Premium for all courses, Exam Mode, and AI Assistant.`;
-            } else {
-                welcomeMessage += `Complete your payment to unlock all features.`;
-            }
             await Notification.create({
                 user: user._id,
-                title: couponApplied ? '🎉 Welcome to Premium!' : '🎉 Welcome to OAU Exam CBT Practice!',
-                message: welcomeMessage,
+                title: '🎉 Welcome to OAU Exam CBT Practice!',
+                message: `Welcome ${fullName.split(' ')[0]}! Start practicing for your exams today. 14 faculties with 100 level courses available.`,
                 type: 'success'
             });
         } catch (notifError) {
             console.log('Welcome notification failed:', notifError.message);
         }
 
-        const authToken = generateToken(user._id);
-        console.log(`✅ New user registered: ${user.username} | Device ID: ${deviceId.substring(0, 10)}...`);
+        // Generate token with session
+        const token = generateToken(user._id, sessionToken);
+
+        console.log('✅ New user registered:', user.username);
 
         res.status(201).json({
             success: true,
-            token: authToken,
-            sessionToken: sessionTokenValue,
-            requiresPayment: plan !== 'free' && !couponApplied,
-            plan: plan,
-            couponApplied: couponApplied,
-            deviceId: deviceId,
+            token,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -220,14 +131,7 @@ router.post('/register', async (req, res) => {
                 achievements: [],
                 preferences: user.preferences,
                 isAdmin: false,
-                createdAt: user.createdAt,
-                paymentStatus: user.paymentStatus,
-                paymentPlan: user.paymentPlan,
-                paymentExpiry: user.paymentExpiry,
-                isPremium: user.isPremium,
-                planType: user.planType,
-                plan: user.plan,
-                planExpiry: user.planExpiresAt || user.premiumExpiresAt
+                createdAt: user.createdAt
             }
         });
 
@@ -240,131 +144,58 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Simple - No email verification) ====================
+// ==================== LOGIN (One Session Per User) ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, email, password, deviceInfo } = req.body;
-        
-        const identifier = username || email;
-        
-        if (!identifier || !password) {
-            return res.status(400).json({ error: 'Please provide username/email and password' });
+        const { username, password } = req.body;
+
+        if (!username || !password) {
+            return res.status(400).json({ error: 'Please provide username and password' });
         }
 
-        const user = await User.findOne({ 
-            $or: [
-                { username: identifier.toLowerCase() },
-                { email: identifier.toLowerCase() }
-            ]
-        });
-        
-        if (!user) return res.status(401).json({ error: 'Invalid username/email or password' });
+        // Find user
+        const user = await User.findOne({ username: username.toLowerCase() });
+        if (!user) {
+            return res.status(401).json({ error: 'Invalid username or password' });
+        }
 
+        // Check password
         const isMatch = await user.comparePassword(password);
-        if (!isMatch) return res.status(401).json({ error: 'Invalid username/email or password' });
-
-        // Get current device ID
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const ip = req.ip || req.connection.remoteAddress || '0.0.0.0';
-        const currentDeviceId = generateDeviceId(userAgent, ip);
-        
-        // Check if this is a new device
-        const isNewDevice = !user.verifiedDevices || !user.verifiedDevices.some(d => d.deviceId === currentDeviceId);
-        
-        // Check if user has an active session on another device
-        const hasActiveSession = user.sessionToken && user.sessionExpires && new Date() < user.sessionExpires;
-        
-        // If new device AND user has an active session on another device, require verification
-        if (isNewDevice && hasActiveSession) {
-            // Generate verification code
-            const verificationCode = generateVerificationCode();
-            user.pendingVerificationCode = verificationCode;
-            user.pendingVerificationDeviceId = currentDeviceId;
-            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-            await user.save();
-            
-            // Send verification code to the currently logged in device via notification
-            await Notification.create({
-                user: user._id,
-                title: '🔐 New Device Login Request',
-                message: `A new device is trying to log into your account. Use this code to verify: **${verificationCode}**\n\nCode expires in 10 minutes. If this wasn't you, please change your password immediately.`,
-                type: 'warning',
-                isRead: false
-            });
-            
-            console.log(`📱 Verification code sent to ${user.username}'s notifications: ${verificationCode}`);
-            
-            return res.status(403).json({ 
-                error: 'New device detected. Verification required.',
-                message: 'A verification code has been sent to your currently logged in device. Please check your notifications and enter the code to continue.',
-                requiresVerification: true,
-                deviceId: currentDeviceId,
-                deviceName: userAgent.substring(0, 50),
-                username: user.username
-            });
+        if (!isMatch) {
+            return res.status(401).json({ error: 'Invalid username or password' });
         }
-        
+
+        // Generate a NEW unique session token (this invalidates any previous sessions)
+        const sessionToken = crypto.randomBytes(32).toString('hex');
+        const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+
+        // Save new session to user (old sessions are now invalid)
+        user.sessionToken = sessionToken;
+        user.sessionExpiry = sessionExpiry;
+        user.lastActive = new Date();
+        user.lastLogin = new Date();
+
         // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
-            const sumOfPercentages = user.scores.reduce((sum, s) => {
-                const pct = s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
+            const sum = user.scores.reduce((total, s) => {
+                const pct = s.percentage || 
+                    (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
                 return sum + pct;
             }, 0);
-            averageScore = Math.round(sumOfPercentages / user.scores.length);
-        }
-
-        // Generate new session token
-        const newSessionToken = crypto.randomBytes(32).toString('hex');
-        
-        // Update device info
-        const existingDevice = user.verifiedDevices.find(d => d.deviceId === currentDeviceId);
-        if (!existingDevice) {
-            user.verifiedDevices.push({
-                deviceId: currentDeviceId,
-                deviceName: userAgent.substring(0, 100),
-                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
-                lastLogin: new Date(),
-                verified: true
-            });
-        } else {
-            existingDevice.lastLogin = new Date();
-        }
-        
-        // Update user session data
-        user.currentDeviceId = currentDeviceId;
-        user.sessionToken = newSessionToken;
-        user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        user.lastLogin = new Date();
-        user.lastActive = new Date();
-        user.lastActivity = new Date();
-        user.pendingVerificationCode = null;
-        user.pendingVerificationDeviceId = null;
-        user.pendingVerificationExpires = null;
-
-        // Check payment expiry
-        if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
-            user.paymentStatus = 'expired';
-        }
-        
-        // Check premium expiry
-        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
-            user.isPremium = false;
-            user.planType = 'free';
-            user.plan = 'free';
-            user.paymentStatus = 'expired';
+            averageScore = Math.round(sum / user.scores.length);
         }
 
         await user.save();
 
-        const authToken = generateToken(user._id);
-        console.log(`✅ User logged in: ${user.username} | Device: ${currentDeviceId.substring(0, 10)}...`);
+        // Generate JWT with the new session token
+        const token = generateToken(user._id, sessionToken);
+
+        console.log('✅ User logged in:', user.username, '| New session created');
 
         res.json({
             success: true,
-            token: authToken,
-            sessionToken: newSessionToken,
-            deviceId: currentDeviceId,
+            token,
             user: {
                 id: user._id,
                 fullName: user.fullName,
@@ -389,17 +220,7 @@ router.post('/login', async (req, res) => {
                 preferences: user.preferences || {},
                 isAdmin: user.isAdmin || false,
                 createdAt: user.createdAt,
-                lastActive: user.lastActive,
-                lastLogin: user.lastLogin,
-                paymentStatus: user.paymentStatus || 'inactive',
-                paymentPlan: user.paymentPlan || 'free',
-                paymentExpiry: user.paymentExpiry || null,
-                isPremium: user.isPremium || false,
-                planType: user.planType || 'free',
-                plan: user.plan || 'free',
-                planExpiry: user.planExpiresAt || user.premiumExpiresAt || null,
-                freeCoursesTaken: user.freeCoursesTaken || [],
-                verifiedDevices: user.verifiedDevices
+                lastLogin: user.lastLogin
             }
         });
 
@@ -409,146 +230,53 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// ==================== VERIFY DEVICE CODE ====================
-router.post('/verify-device', async (req, res) => {
+// ==================== LOGOUT (Invalidate Session) ====================
+router.post('/logout', protect, async (req, res) => {
     try {
-        const { deviceId, code, username } = req.body;
+        req.user.sessionToken = '';
+        req.user.sessionExpiry = null;
+        await req.user.save();
         
-        if (!deviceId || !code || !username) {
-            return res.status(400).json({ error: 'Device ID, verification code, and username are required' });
-        }
-        
-        const user = await User.findOne({ username: username.toLowerCase() });
-        
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-        
-        // Check if verification code matches and is not expired
-        if (user.pendingVerificationCode !== code) {
-            return res.status(400).json({ error: 'Invalid verification code' });
-        }
-        
-        if (user.pendingVerificationDeviceId !== deviceId) {
-            return res.status(400).json({ error: 'Device mismatch. Please try logging in again.' });
-        }
-        
-        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
-            return res.status(400).json({ error: 'Verification code expired. Please try logging in again.' });
-        }
-        
-        // IMPORTANT: Clear the old session (logout old device)
-        user.sessionToken = null;
-        user.sessionExpires = null;
-        
-        // Clear pending verification
-        user.pendingVerificationCode = null;
-        user.pendingVerificationDeviceId = null;
-        user.pendingVerificationExpires = null;
-        
-        // Add new device to verified devices
-        const userAgent = req.headers['user-agent'] || 'Unknown';
-        const existingDevice = user.verifiedDevices.find(d => d.deviceId === deviceId);
-        if (!existingDevice) {
-            user.verifiedDevices.push({
-                deviceId: deviceId,
-                deviceName: userAgent.substring(0, 100),
-                browser: userAgent.split(' ').slice(-2).join(' ') || 'Unknown Browser',
-                lastLogin: new Date(),
-                verified: true
-            });
-        }
-        
-        // Generate new session for this device
-        const newSessionToken = crypto.randomBytes(32).toString('hex');
-        user.currentDeviceId = deviceId;
-        user.sessionToken = newSessionToken;
-        user.sessionExpires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-        
-        await user.save();
-        
-        const authToken = generateToken(user._id);
-        
-        res.json({
-            success: true,
-            message: 'Device verified successfully. Old device has been logged out.',
-            token: authToken,
-            sessionToken: newSessionToken,
-            deviceId: deviceId,
-            user: {
-                id: user._id,
-                fullName: user.fullName,
-                username: user.username,
-                email: user.email
-            }
-        });
-        
+        console.log('✅ User logged out:', req.user.username);
+        res.json({ success: true, message: 'Logged out successfully' });
     } catch (error) {
-        console.error('❌ Device verification error:', error);
-        res.status(500).json({ error: 'Failed to verify device' });
+        res.status(500).json({ error: 'Logout failed' });
     }
 });
 
-// ==================== LOGOUT (Clear session) ====================
-router.post('/logout', protect, async (req, res) => {
+// ==================== CHECK SESSION (For frontend validation) ====================
+router.get('/check-session', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id);
-        
-        if (user) {
-            user.sessionToken = null;
-            user.sessionExpires = null;
-            user.currentDeviceId = null;
-            await user.save();
-            console.log(`✅ User logged out: ${user.username}`);
-        }
-        
-        res.json({ success: true, message: 'Logged out successfully' });
-        
+        res.json({ 
+            success: true, 
+            message: 'Session valid',
+            sessionExpiry: req.user.sessionExpiry
+        });
     } catch (error) {
-        console.error('❌ Logout error:', error);
-        res.status(500).json({ error: 'Failed to logout' });
+        res.status(500).json({ error: 'Session check failed' });
     }
 });
 
 // ==================== GET CURRENT USER ====================
 router.get('/me', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id).select('-password -securityAnswer');
-        if (!user) return res.status(404).json({ error: 'User not found' });
+        const user = await User.findById(req.user._id)
+            .select('-password -securityAnswer -sessionToken');
 
-        user.lastActivity = new Date();
-        await user.save();
-
-        // Check if session is still valid
-        if (user.sessionToken && user.sessionExpires && new Date() > user.sessionExpires) {
-            user.sessionToken = null;
-            user.sessionExpires = null;
-            user.currentDeviceId = null;
-            await user.save();
-            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
         }
 
-        if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
-            user.paymentStatus = 'expired';
-            await user.save();
-        }
-        
-        if (user.isPremium && user.premiumExpiresAt && new Date() > new Date(user.premiumExpiresAt)) {
-            user.isPremium = false;
-            user.planType = 'free';
-            user.plan = 'free';
-            await user.save();
-        }
-
+        // Calculate average score from all exam scores
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
-            const sum = user.scores.reduce((total, s) => total + (s.percentage || (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0)), 0);
-            averageScore = Math.round(sum / user.scores.length);
+            const sumOfPercentages = user.scores.reduce((sum, s) => {
+                const pct = s.percentage || 
+                    (s.totalQuestions > 0 ? Math.round((s.score / s.totalQuestions) * 100) : 0);
+                return sum + pct;
+            }, 0);
+            averageScore = Math.round(sumOfPercentages / user.scores.length);
         }
-
-        const planExpiry = user.planExpiresAt || user.premiumExpiresAt || null;
-        const hasActivePremium = (user.isPremium || user.plan === 'semester' || user.plan === 'full_session') && 
-                                 planExpiry && new Date() < new Date(planExpiry);
 
         res.json({
             success: true,
@@ -577,23 +305,13 @@ router.get('/me', protect, async (req, res) => {
                 preferences: user.preferences || {},
                 lastActive: user.lastActive,
                 lastLogin: user.lastLogin,
-                createdAt: user.createdAt,
-                paymentStatus: user.paymentStatus || 'inactive',
-                paymentPlan: user.paymentPlan || 'free',
-                paymentExpiry: user.paymentExpiry || null,
-                paymentAmount: user.paymentAmount || 0,
-                isPremium: hasActivePremium,
-                planType: user.planType || 'free',
-                plan: user.plan || 'free',
-                planExpiry: planExpiry,
-                freeCoursesTaken: user.freeCoursesTaken || [],
-                verifiedDevices: user.verifiedDevices || [],
-                currentDeviceId: user.currentDeviceId
+                sessionExpiry: user.sessionExpiry,
+                createdAt: user.createdAt
             }
         });
 
     } catch (error) {
-        console.error('❌ Get user error:', error);
+        console.error('❌ Get user (/me) error:', error);
         res.status(500).json({ error: 'Failed to fetch user data' });
     }
 });
@@ -601,85 +319,119 @@ router.get('/me', protect, async (req, res) => {
 // ==================== FORGOT PASSWORD ====================
 router.post('/forgot-password', async (req, res) => {
     try {
-        const { username, email, securityQuestion, securityAnswer } = req.body;
-        
-        const identifier = username || email;
-        
-        if (!identifier || !securityQuestion || !securityAnswer) {
+        const { username, securityQuestion, securityAnswer } = req.body;
+
+        if (!username || !securityQuestion || !securityAnswer) {
             return res.status(400).json({ error: 'Please provide all required fields' });
         }
 
-        const user = await User.findOne({ 
-            $or: [
-                { username: identifier.toLowerCase() },
-                { email: identifier.toLowerCase() }
-            ],
+        const user = await User.findOne({
+            username: username.toLowerCase(),
             securityQuestion: securityQuestion
         });
-        
-        if (!user) return res.status(400).json({ error: 'No account found with these details' });
+
+        if (!user) {
+            return res.status(400).json({ error: 'No account found with these details' });
+        }
 
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
-        if (!isMatch) return res.status(400).json({ error: 'Security answer does not match' });
+        if (!isMatch) {
+            return res.status(400).json({ error: 'Security answer does not match' });
+        }
 
-        res.json({ success: true, message: 'Identity verified. You can now reset your password.', userId: user._id });
+        res.json({
+            success: true,
+            message: 'Identity verified. You can now reset your password.',
+            userId: user._id
+        });
+
     } catch (error) {
         console.error('❌ Forgot password error:', error);
         res.status(500).json({ error: 'Request failed. Please try again.' });
     }
 });
 
-// ==================== RESET PASSWORD ====================
+// ==================== RESET PASSWORD (WITHOUT LOGIN) ====================
 router.post('/reset-password', async (req, res) => {
     try {
-        const { username, email, securityQuestion, securityAnswer, newPassword } = req.body;
-        
-        const identifier = username || email;
-        
-        if (!identifier || !securityQuestion || !securityAnswer || !newPassword) {
+        const { username, securityQuestion, securityAnswer, newPassword } = req.body;
+
+        if (!username || !securityQuestion || !securityAnswer || !newPassword) {
             return res.status(400).json({ error: 'All fields are required' });
         }
-        if (newPassword.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters' });
 
-        const user = await User.findOne({ 
-            $or: [
-                { username: identifier.toLowerCase() },
-                { email: identifier.toLowerCase() }
-            ],
+        if (newPassword.length < 8) {
+            return res.status(400).json({ error: 'Password must be at least 8 characters' });
+        }
+
+        const user = await User.findOne({
+            username: username.toLowerCase(),
             securityQuestion: securityQuestion
         });
-        
-        if (!user) return res.status(400).json({ error: 'Information does not match our records' });
+
+        if (!user) {
+            return res.status(400).json({ error: 'Information does not match our records' });
+        }
 
         const isMatch = user.securityAnswer.toLowerCase() === securityAnswer.toLowerCase();
-        if (!isMatch) return res.status(400).json({ error: 'Security answer is incorrect' });
+        if (!isMatch) {
+            return res.status(400).json({ error: 'Security answer is incorrect' });
+        }
 
+        // Update password and invalidate all sessions
         user.password = newPassword;
+        user.sessionToken = '';
+        user.sessionExpiry = null;
         await user.save();
+
         console.log('✅ Password reset for:', user.username);
 
-        res.json({ success: true, message: 'Password reset successful! You can now login with your new password.' });
+        res.json({ 
+            success: true, 
+            message: 'Password reset successful! You can now login with your new password.' 
+        });
+
     } catch (error) {
         console.error('❌ Reset password error:', error);
         res.status(500).json({ error: 'Password reset failed. Please try again.' });
     }
 });
 
-// ==================== CHANGE PASSWORD ====================
+// ==================== CHANGE PASSWORD (AUTHENTICATED) ====================
 router.post('/change-password', protect, async (req, res) => {
     try {
         const { currentPassword, newPassword } = req.body;
-        if (!currentPassword || !newPassword) return res.status(400).json({ error: 'Please provide both passwords' });
-        if (newPassword.length < 8) return res.status(400).json({ error: 'New password must be at least 8 characters' });
+
+        if (!currentPassword || !newPassword) {
+            return res.status(400).json({ error: 'Please provide current and new password' });
+        }
+
+        if (newPassword.length < 8) {
+            return res.status(400).json({ error: 'New password must be at least 8 characters' });
+        }
 
         const isMatch = await req.user.comparePassword(currentPassword);
-        if (!isMatch) return res.status(400).json({ error: 'Current password is incorrect' });
+        if (!isMatch) {
+            return res.status(400).json({ error: 'Current password is incorrect' });
+        }
 
         req.user.password = newPassword;
+        // Generate new session so old devices get logged out
+        req.user.sessionToken = crypto.randomBytes(32).toString('hex');
+        req.user.sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
         await req.user.save();
+
         console.log('✅ Password changed for:', req.user.username);
 
-        res.json({ success: true, message: 'Password changed successfully!' });
+        // Return new token
+        const token = generateToken(req.user._id, req.user.sessionToken);
+
+        res.json({ 
+            success: true, 
+            message: 'Password changed successfully!',
+            token
+        });
+
     } catch (error) {
         console.error('❌ Change password error:', error);
         res.status(500).json({ error: 'Password change failed. Please try again.' });
@@ -691,7 +443,9 @@ router.put('/preferences', protect, async (req, res) => {
     try {
         const { darkMode, emailNotifications, pushNotifications, studyReminderTime } = req.body;
 
-        if (!req.user.preferences) req.user.preferences = {};
+        if (!req.user.preferences) {
+            req.user.preferences = {};
+        }
 
         if (darkMode !== undefined) req.user.preferences.darkMode = darkMode;
         if (emailNotifications !== undefined) req.user.preferences.emailNotifications = emailNotifications;
@@ -700,7 +454,11 @@ router.put('/preferences', protect, async (req, res) => {
 
         await req.user.save();
 
-        res.json({ success: true, preferences: req.user.preferences });
+        res.json({ 
+            success: true, 
+            preferences: req.user.preferences 
+        });
+
     } catch (error) {
         console.error('❌ Update preferences error:', error);
         res.status(500).json({ error: 'Failed to update preferences' });
@@ -710,11 +468,18 @@ router.put('/preferences', protect, async (req, res) => {
 // ==================== DELETE ACCOUNT ====================
 router.delete('/account', protect, async (req, res) => {
     try {
-        await Notification.deleteMany({ user: req.user._id });
-        await User.findByIdAndDelete(req.user._id);
+        const userId = req.user._id;
+
+        await Notification.deleteMany({ user: userId });
+        await User.findByIdAndDelete(userId);
+
         console.log('🗑️ Account deleted:', req.user.username);
 
-        res.json({ success: true, message: 'Account deleted successfully.' });
+        res.json({ 
+            success: true, 
+            message: 'Account deleted successfully.' 
+        });
+
     } catch (error) {
         console.error('❌ Delete account error:', error);
         res.status(500).json({ error: 'Failed to delete account' });
