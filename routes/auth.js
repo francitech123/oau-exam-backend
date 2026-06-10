@@ -12,7 +12,6 @@ const generateToken = (id) => {
     return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: process.env.JWT_EXPIRE || '7d' });
 };
 
-// Generate 6-digit verification code
 const generateVerificationCode = () => {
     return Math.floor(100000 + Math.random() * 900000).toString();
 };
@@ -243,7 +242,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN ====================
+// ==================== LOGIN (Supports Username OR Email) ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password, deviceInfo } = req.body;
@@ -303,16 +302,10 @@ router.post('/login', async (req, res) => {
                 requiresVerification: true,
                 deviceId: currentDeviceId,
                 deviceName: userAgent.substring(0, 50),
-                hasActiveSession: true,
-                username: user.username
+                hasActiveSession: true
             });
         }
-        
-        // If user has NO active session (logged out everywhere), allow login directly
-        if (!hasActiveSession) {
-            console.log(`✅ User has no active sessions, allowing direct login: ${user.username}`);
-        }
-        
+
         // Calculate average score
         let averageScore = 0;
         if (user.scores && user.scores.length > 0) {
@@ -506,7 +499,7 @@ router.post('/verify-device', async (req, res) => {
         
     } catch (error) {
         console.error('❌ Device verification error:', error);
-        res.status(500).json({ error: 'Failed to verify device: ' + error.message });
+        res.status(500).json({ error: 'Failed to verify device' });
     }
 });
 
@@ -530,35 +523,22 @@ router.post('/resend-verification-code', async (req, res) => {
             return res.status(400).json({ error: 'No pending verification for this device' });
         }
         
-        if (user.pendingVerificationExpires && new Date() > user.pendingVerificationExpires) {
-            // Generate new code
-            const verificationCode = generateVerificationCode();
-            user.pendingVerificationCode = verificationCode;
-            user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
-            await user.save();
-            
-            // Send new code via notification
-            await Notification.create({
-                user: user._id,
-                title: '🔐 New Verification Code',
-                message: `Your new verification code is: **${verificationCode}**\n\nCode expires in 10 minutes.`,
-                type: 'info',
-                isRead: false
-            });
-            
-            return res.json({ success: true, message: 'New verification code sent to your logged in device' });
-        }
+        // Generate new code
+        const verificationCode = generateVerificationCode();
+        user.pendingVerificationCode = verificationCode;
+        user.pendingVerificationExpires = new Date(Date.now() + 10 * 60 * 1000);
+        await user.save();
         
-        // Resend existing code
+        // Send new code via notification
         await Notification.create({
             user: user._id,
-            title: '🔐 Verification Code (Resent)',
-            message: `Your verification code is: **${user.pendingVerificationCode}**\n\nCode expires in ${Math.ceil((user.pendingVerificationExpires - new Date()) / 60000)} minutes.`,
+            title: '🔐 New Verification Code',
+            message: `Your new verification code is: **${verificationCode}**\n\nCode expires in 10 minutes.`,
             type: 'info',
             isRead: false
         });
         
-        res.json({ success: true, message: 'Verification code resent to your logged in device' });
+        res.json({ success: true, message: 'New verification code sent to your logged in device' });
         
     } catch (error) {
         console.error('❌ Resend code error:', error);
@@ -598,7 +578,6 @@ router.delete('/devices/:deviceId', protect, async (req, res) => {
             return res.status(404).json({ error: 'User not found' });
         }
         
-        // Don't allow removing current device
         if (deviceId === user.currentDeviceId) {
             return res.status(400).json({ error: 'Cannot remove current device. Please logout instead.' });
         }
@@ -659,31 +638,6 @@ router.post('/logout-all', protect, async (req, res) => {
     }
 });
 
-// ==================== VALIDATE SESSION ====================
-router.get('/validate-session', protect, async (req, res) => {
-    try {
-        const user = await User.findById(req.user._id).select('sessionToken sessionExpires currentDeviceId');
-        
-        if (!user) {
-            return res.status(401).json({ error: 'User not found', sessionValid: false });
-        }
-        
-        if (!user.sessionToken || (user.sessionExpires && new Date() > user.sessionExpires)) {
-            return res.json({ sessionValid: false, message: 'Session expired. Please login again.' });
-        }
-        
-        res.json({ 
-            sessionValid: true,
-            deviceId: user.currentDeviceId,
-            expiresAt: user.sessionExpires
-        });
-        
-    } catch (error) {
-        console.error('Session validation error:', error);
-        res.status(500).json({ error: 'Failed to validate session' });
-    }
-});
-
 // ==================== GET CURRENT USER ====================
 router.get('/me', protect, async (req, res) => {
     try {
@@ -692,15 +646,6 @@ router.get('/me', protect, async (req, res) => {
 
         user.lastActivity = new Date();
         await user.save();
-
-        // Check if session is still valid
-        if (user.sessionToken && user.sessionExpires && new Date() > user.sessionExpires) {
-            user.sessionToken = null;
-            user.sessionExpires = null;
-            user.currentDeviceId = null;
-            await user.save();
-            return res.status(401).json({ error: 'Session expired. Please login again.' });
-        }
 
         if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() > new Date(user.paymentExpiry)) {
             user.paymentStatus = 'expired';
