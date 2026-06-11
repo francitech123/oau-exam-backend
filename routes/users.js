@@ -10,7 +10,7 @@ const router = express.Router();
 router.get('/stats', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('examsTaken testsTaken totalStudyTime currentStreak longestStreak scores achievements averageScore leaderboardRank referralCount referralLink lastActive planType premiumExpiresAt');
+            .select('examsTaken testsTaken totalStudyTime currentStreak longestStreak scores achievements averageScore leaderboardRank referralCount referralLink lastActive planType premiumExpiresAt isPremium premiumExpiry paymentStatus paymentExpiry');
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
@@ -37,6 +37,9 @@ router.get('/stats', protect, async (req, res) => {
         const takenCourses = user.freeCoursesTaken || [];
         const freeCourses = allCourses.slice(0, 2).map(c => ({ code: c.code, name: c.name || c.code }));
         
+        // ==================== UNIFIED PREMIUM CHECK ====================
+        const isPremiumActive = checkPremiumFromAllSources(user);
+        
         res.json({
             examsTaken: user.examsTaken || 0,
             testsTaken: user.testsTaken || 0,
@@ -51,9 +54,9 @@ router.get('/stats', protect, async (req, res) => {
             achievements: user.achievements || [],
             recentScores: recentScores || [],
             lastActive: user.lastActive,
-            isPremium: user.planType === 'premium' || user.planType === 'trial',
-            planType: user.planType || 'free',
-            premiumExpiresAt: user.premiumExpiresAt,
+            isPremium: isPremiumActive,
+            planType: isPremiumActive ? 'premium' : (user.planType || 'free'),
+            premiumExpiresAt: user.premiumExpiresAt || user.premiumExpiry || user.paymentExpiry,
             freeCoursesTaken: takenCourses,
             freeCoursesRemaining: Math.max(0, 2 - takenCourses.length),
             freeCourses: freeCourses,
@@ -70,13 +73,15 @@ router.get('/stats', protect, async (req, res) => {
 router.get('/user-plan', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('planType premiumExpiresAt freeCoursesTaken');
+            .select('planType premiumExpiresAt freeCoursesTaken isPremium premiumExpiry paymentStatus paymentExpiry premiumPlan');
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        const isPremium = user.planType === 'premium' || user.planType === 'trial';
-        const daysLeft = isPremium && user.premiumExpiresAt 
-            ? Math.max(0, Math.ceil((user.premiumExpiresAt - new Date()) / (1000 * 60 * 60 * 24)))
+        const isPremium = checkPremiumFromAllSources(user);
+        const expiryDate = user.premiumExpiresAt || user.premiumExpiry || user.paymentExpiry;
+        
+        const daysLeft = isPremium && expiryDate 
+            ? Math.max(0, Math.ceil((new Date(expiryDate) - new Date()) / (1000 * 60 * 60 * 24)))
             : 0;
         
         // Get all courses for free tier
@@ -85,8 +90,9 @@ router.get('/user-plan', protect, async (req, res) => {
         
         res.json({
             isPremium: isPremium,
-            plan: user.planType || 'free',
+            plan: isPremium ? 'premium' : (user.planType || 'free'),
             daysLeft: daysLeft,
+            premiumExpiry: expiryDate,
             freeCoursesTaken: user.freeCoursesTaken || [],
             freeCoursesRemaining: Math.max(0, 2 - (user.freeCoursesTaken?.length || 0)),
             freeCourses: freeCourses,
@@ -113,8 +119,9 @@ router.post('/track-course', protect, async (req, res) => {
         if (!user) return res.status(404).json({ error: 'User not found' });
         
         // Check if premium - unlimited access
-        if (user.planType === 'premium' || user.planType === 'trial') {
-            return res.json({ success: true, isPremium: true });
+        const isPremium = checkPremiumFromAllSources(user);
+        if (isPremium) {
+            return res.json({ success: true, isPremium: true, unlimited: true });
         }
         
         // Initialize freeCoursesTaken if not exists
@@ -157,11 +164,11 @@ router.get('/can-access/:courseCode', protect, async (req, res) => {
     try {
         const { courseCode } = req.params;
         const user = await User.findById(req.user._id)
-            .select('planType premiumExpiresAt freeCoursesTaken');
+            .select('planType premiumExpiresAt freeCoursesTaken isPremium premiumExpiry paymentStatus paymentExpiry');
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        const isPremium = user.planType === 'premium' || user.planType === 'trial';
+        const isPremium = checkPremiumFromAllSources(user);
         
         // Premium users can access all courses
         if (isPremium) {
@@ -193,12 +200,13 @@ router.get('/can-access/:courseCode', protect, async (req, res) => {
 router.get('/ai-access', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('planType premiumExpiresAt');
+            .select('planType premiumExpiresAt isPremium premiumExpiry paymentStatus paymentExpiry isAdmin');
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        const isPremium = user.planType === 'premium' || user.planType === 'trial';
-        const isExpired = user.premiumExpiresAt && new Date() > user.premiumExpiresAt;
+        const isPremium = checkPremiumFromAllSources(user) || user.isAdmin;
+        const expiryDate = user.premiumExpiresAt || user.premiumExpiry || user.paymentExpiry;
+        const isExpired = expiryDate && new Date() > new Date(expiryDate);
         
         // AI access is only for premium users who are not expired
         const aiAllowed = isPremium && !isExpired;
@@ -207,8 +215,9 @@ router.get('/ai-access', protect, async (req, res) => {
             aiAllowed: aiAllowed,
             isPremium: isPremium,
             isExpired: isExpired,
-            planType: user.planType || 'free',
-            premiumExpiresAt: user.premiumExpiresAt
+            planType: isPremium ? 'premium' : (user.planType || 'free'),
+            premiumExpiresAt: expiryDate,
+            daysLeft: expiryDate && isPremium ? Math.ceil((new Date(expiryDate) - new Date()) / (1000 * 60 * 60 * 24)) : 0
         });
         
     } catch (error) {
@@ -223,7 +232,12 @@ router.get('/profile', protect, async (req, res) => {
         const user = await User.findById(req.user._id)
             .select('-password -securityAnswer');
         if (!user) return res.status(404).json({ error: 'User not found' });
-        res.json({ success: true, user });
+        
+        // Add unified premium status
+        const userObj = user.toObject();
+        userObj.isPremiumActive = checkPremiumFromAllSources(user);
+        
+        res.json({ success: true, user: userObj });
     } catch (error) {
         res.status(500).json({ error: 'Failed to fetch profile' });
     }
@@ -261,7 +275,8 @@ router.put('/profile', protect, async (req, res) => {
                 level: req.user.level,
                 profilePicture: req.user.profilePicture,
                 hasProfilePicture: req.user.hasProfilePicture,
-                studyGoals: req.user.studyGoals
+                studyGoals: req.user.studyGoals,
+                isPremiumActive: checkPremiumFromAllSources(req.user)
             }
         });
         
@@ -285,33 +300,63 @@ router.get('/public/:username', async (req, res) => {
     }
 });
 
-// ==================== CHECK ACCESS STATUS (Full Access Check) ====================
+// ==================== CHECK ACCESS STATUS (UNIFIED - MAIN ENDPOINT) ====================
 router.get('/check', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('planType premiumExpiresAt freeCoursesTaken');
-        
+            .select('planType premiumExpiresAt freeCoursesTaken isPremium premiumExpiry premiumPlan paymentStatus paymentExpiry paymentPlan paymentDate plan planExpiresAt isAdmin');
+
         if (!user) return res.status(404).json({ error: 'User not found' });
-        
-        const isPremium = user.planType === 'premium' || user.planType === 'trial';
-        const isExpired = user.premiumExpiresAt && new Date() > user.premiumExpiresAt;
-        const isActivePremium = isPremium && !isExpired;
-        
+
+        // ==================== UNIFIED PREMIUM CHECK ====================
+        const isPremiumActive = checkPremiumFromAllSources(user);
+        const expiryDate = user.premiumExpiresAt || user.premiumExpiry || user.paymentExpiry || user.planExpiresAt;
+        const activePlan = user.premiumPlan || user.paymentPlan || user.plan || (isPremiumActive ? 'premium' : 'free');
+
+        const daysLeft = expiryDate && isPremiumActive
+            ? Math.ceil((new Date(expiryDate) - new Date()) / (1000 * 60 * 60 * 24))
+            : 0;
+
+        // Sync if mismatched
+        let needsSave = false;
+        if (isPremiumActive && !user.isPremium) {
+            user.isPremium = true;
+            user.premiumPlan = activePlan;
+            user.premiumExpiry = expiryDate;
+            user.planType = 'premium';
+            user.premiumExpiresAt = expiryDate;
+            needsSave = true;
+        } else if (!isPremiumActive && user.isPremium) {
+            user.isPremium = false;
+            user.premiumPlan = '';
+            if (user.planType === 'premium' || user.planType === 'trial') user.planType = 'free';
+            needsSave = true;
+        }
+        if (needsSave) {
+            await user.save();
+            console.log(`🔄 Synced premium for ${user.username}: isPremium=${isPremiumActive}`);
+        }
+
         // Get all courses
         const allCourses = await Course.find({ isActive: true }).select('code name');
         const freeCourses = allCourses.slice(0, 2).map(c => ({ code: c.code, name: c.name || c.code }));
-        
+
+        console.log(`🔍 Access check: ${user.username} | Premium: ${isPremiumActive} | Plan: ${activePlan} | Days: ${daysLeft}`);
+
         res.json({
-            isPremium: isActivePremium,
-            planType: user.planType || 'free',
-            daysLeft: isActivePremium && user.premiumExpiresAt 
-                ? Math.max(0, Math.ceil((user.premiumExpiresAt - new Date()) / (1000 * 60 * 60 * 24)))
-                : 0,
+            success: true,
+            isPremium: isPremiumActive,
+            isAdmin: user.isAdmin || false,
+            premiumPlan: activePlan,
+            premiumExpiry: expiryDate,
+            daysLeft: daysLeft,
+            planType: isPremiumActive ? 'premium' : (user.planType || 'free'),
+            paymentStatus: user.paymentStatus || 'inactive',
             access: {
-                examMode: isActivePremium,
-                testMode: true, // Test mode always available
-                aiAssistant: isActivePremium,
-                allCourses: isActivePremium,
+                examMode: true,
+                testMode: true,
+                aiAssistant: isPremiumActive || user.isAdmin,
+                allCourses: isPremiumActive || user.isAdmin,
                 leaderboard: true
             },
             freeCoursesTaken: user.freeCoursesTaken || [],
@@ -319,11 +364,39 @@ router.get('/check', protect, async (req, res) => {
             freeCourses: freeCourses,
             totalCourses: allCourses.length
         });
-        
+
     } catch (error) {
-        console.error('Access check error:', error);
+        console.error('❌ Access check error:', error);
         res.status(500).json({ error: 'Failed to check access' });
     }
 });
+
+// ==================== HELPER: UNIFIED PREMIUM CHECK ====================
+function checkPremiumFromAllSources(user) {
+    // Admin always has premium
+    if (user.isAdmin) return true;
+
+    // Check payment system fields (payment.js)
+    if (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry)) {
+        return true;
+    }
+
+    // Check user model premium fields
+    if (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) {
+        return true;
+    }
+
+    // Check planType fields (users.js)
+    if ((user.planType === 'premium' || user.planType === 'trial') && user.premiumExpiresAt && new Date() < new Date(user.premiumExpiresAt)) {
+        return true;
+    }
+
+    // Check legacy plan field
+    if (user.plan && user.plan !== 'free' && user.plan !== 'none' && user.planExpiresAt && new Date() < new Date(user.planExpiresAt)) {
+        return true;
+    }
+
+    return false;
+}
 
 module.exports = router;
