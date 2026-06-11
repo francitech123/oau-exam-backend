@@ -74,7 +74,7 @@ router.get('/available-levels', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// ==================== FIXED: Get questions for a course ====================
+// Get questions for a course
 router.get('/questions/:courseCode/:mode', async (req, res) => {
     try {
         const decodedCode = decodeURIComponent(req.params.courseCode).toUpperCase();
@@ -132,11 +132,26 @@ router.get('/course-settings/:courseCode', async (req, res) => {
         const decodedCode = decodeURIComponent(req.params.courseCode).toUpperCase();
         const course = await Course.findOne({ code: decodedCode });
         if (!course) return res.status(404).json({ error: 'Course not found' });
-        res.json({ success: true, course: { code: course.code, name: course.name, faculty: course.faculty, faculties: course.faculties || [], mode: course.mode, theme: course.theme || {}, testSettings: course.testSettings, examSettings: course.examSettings } });
+        res.json({ 
+            success: true, 
+            course: {
+                code: course.code,
+                name: course.name,
+                faculty: course.faculty,
+                faculties: course.faculties || [],
+                semester: course.semester,
+                level: course.level,
+                mode: course.mode,
+                isActive: course.isActive,
+                theme: course.theme || {},
+                testSettings: course.testSettings,
+                examSettings: course.examSettings
+            }
+        });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Check question count - FIXED
+// Check question count
 router.get('/questions/check/:courseCode', async (req, res) => {
     try {
         const decodedCode = decodeURIComponent(req.params.courseCode).toUpperCase();
@@ -180,7 +195,6 @@ const adminOrUserAuth = async (req, res, next) => {
     const adminEmail = req.headers['x-admin-email'];
     const ceoPassword = req.headers['x-ceo-password'];
     
-    // CEO access
     if (ceoPassword) {
         if (ceoPassword === process.env.CEO_PASSWORD) {
             req.user = { _id: 'ceo', fullName: 'FrancisTech', isAdmin: true, isCEO: true };
@@ -191,7 +205,6 @@ const adminOrUserAuth = async (req, res, next) => {
         return res.status(401).json({ error: 'Invalid CEO credentials' });
     }
     
-    // Admin access
     if (adminToken && adminEmail) {
         if (adminToken === process.env.ADMIN_PASSWORD) {
             try {
@@ -207,7 +220,6 @@ const adminOrUserAuth = async (req, res, next) => {
         return res.status(401).json({ error: 'Invalid admin credentials' });
     }
     
-    // User JWT
     protect(req, res, next);
 };
 
@@ -215,7 +227,6 @@ router.use(adminOrUserAuth);
 
 // ==================== PAYMENT CHECK MIDDLEWARE ====================
 const checkPayment = async (req, res, next) => {
-    // Skip for admin/CEO
     if (req.isAdmin || req.isCEO) return next();
     
     try {
@@ -228,35 +239,6 @@ const checkPayment = async (req, res, next) => {
         return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
     }
 };
-
-// ==================== USER PLAN CHECK (Single route, no duplicate) ====================
-router.get('/user-plan', protect, async (req, res) => {
-    try {
-        const user = await User.findById(req.user._id).select('plan planType planExpiresAt premiumExpiresAt isPremium payments freeCoursesTaken');
-        if (!user) return res.status(404).json({ error: 'User not found' });
-        
-        // Check if user has an active plan
-        const isPremiumActive = (user.isPremium && user.premiumExpiresAt && new Date() < user.premiumExpiresAt) ||
-                                (user.plan && user.plan !== 'free' && user.plan !== 'none' && user.planExpiresAt && new Date() < user.planExpiresAt);
-        
-        const planExpiry = user.planExpiresAt || user.premiumExpiresAt;
-        const daysLeft = planExpiry ? Math.max(0, Math.ceil((planExpiry - new Date()) / (1000 * 60 * 60 * 24))) : 0;
-        
-        res.json({
-            success: true,
-            plan: isPremiumActive ? (user.plan || 'premium') : 'free',
-            isPremium: isPremiumActive,
-            planExpiresAt: planExpiry,
-            daysLeft: daysLeft,
-            freeCoursesTaken: user.freeCoursesTaken || [],
-            freeCoursesRemaining: Math.max(0, 2 - (user.freeCoursesTaken?.length || 0)),
-            payments: user.payments || []
-        });
-    } catch (error) {
-        console.error('User plan error:', error);
-        res.status(500).json({ error: error.message });
-    }
-});
 
 // ==================== QUESTION MANAGEMENT ====================
 router.post('/questions', async (req, res) => {
@@ -389,19 +371,67 @@ router.post('/courses', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed to save course' }); }
 });
 
+// Update course settings - HANDLES EVERYTHING
 router.put('/courses/:code/settings', async (req, res) => {
     try {
-        const { mode, testSettings, examSettings, faculties, theme } = req.body;
+        const { code: newCode, name, semester, level, mode, isActive, testSettings, examSettings, faculties, theme } = req.body;
         const update = {};
+        
+        if (newCode) update.code = newCode.trim().toUpperCase();
+        if (name !== undefined) update.name = name.trim();
+        if (semester) update.semester = semester;
+        if (level) update.level = level;
         if (mode) update.mode = mode;
-        if (testSettings) update.testSettings = testSettings;
-        if (examSettings) update.examSettings = examSettings;
-        if (faculties) { update.faculties = faculties; update.faculty = faculties[0]; }
-        if (theme) update.theme = theme;
-        const course = await Course.findOneAndUpdate({ code: req.params.code.toUpperCase() }, update, { new: true });
-        if (!course) return res.status(404).json({ error: 'Not found' });
-        res.json({ success: true, course });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+        if (isActive !== undefined) update.isActive = isActive;
+        
+        if (testSettings) {
+            update.testSettings = {
+                numberOfQuestions: parseInt(testSettings.numberOfQuestions) || 20,
+                timeLimit: parseInt(testSettings.timeLimit) || 15
+            };
+        }
+        
+        if (examSettings) {
+            update.examSettings = {
+                numberOfQuestions: parseInt(examSettings.numberOfQuestions) || 40,
+                timeLimit: parseInt(examSettings.timeLimit) || 30
+            };
+        }
+        
+        if (faculties && Array.isArray(faculties) && faculties.length > 0) {
+            update.faculties = faculties;
+            update.faculty = faculties[0];
+        }
+        
+        if (theme) {
+            update.theme = {
+                gradient: theme.gradient || 'linear-gradient(135deg, #1e3a8a, #3b82f6)',
+                icon: theme.icon || 'fa-file-alt',
+                textColor: theme.textColor || '#ffffff'
+            };
+        }
+        
+        console.log('🔄 Updating course:', req.params.code.toUpperCase());
+        
+        const course = await Course.findOneAndUpdate(
+            { code: req.params.code.toUpperCase() },
+            update,
+            { new: true }
+        );
+        
+        if (!course) return res.status(404).json({ error: 'Course not found' });
+        
+        console.log('✅ Course updated:', course.code);
+        
+        res.json({ 
+            success: true, 
+            course,
+            message: `✅ ${course.code} updated! Test: ${course.testSettings.numberOfQuestions}Q/${course.testSettings.timeLimit}min • Exam: ${course.examSettings.numberOfQuestions}Q/${course.examSettings.timeLimit}min`
+        });
+    } catch (error) {
+        console.error('❌ Update settings error:', error);
+        res.status(500).json({ error: 'Failed: ' + error.message });
+    }
 });
 
 router.put('/courses/bulk-timer', async (req, res) => {
@@ -422,7 +452,7 @@ router.delete('/courses/:code', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// ==================== SEED COURSES ====================
+// ==================== SEED COURSES (Just 2) ====================
 router.post('/seed-courses', async (req, res) => {
     try {
         const allCourses = [
@@ -430,7 +460,10 @@ router.post('/seed-courses', async (req, res) => {
             { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
         ];
         let count = 0;
-        for (const c of allCourses) { await Course.findOneAndUpdate({ code: c.code }, { ...c, mode: 'both', isActive: true }, { upsert: true, new: true }); count++; }
+        for (const c of allCourses) {
+            await Course.findOneAndUpdate({ code: c.code }, { ...c, mode: 'both', isActive: true }, { upsert: true, new: true });
+            count++;
+        }
         res.json({ success: true, message: `${count} courses seeded` });
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
