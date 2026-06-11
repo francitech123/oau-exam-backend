@@ -312,27 +312,24 @@ router.get('/status', protect, async (req, res) => {
 // ==================== PAYSTACK WEBHOOK ====================
 router.post('/webhook', async (req, res) => {
     try {
+        // ✅ Verify this is actually Paystack calling
+        if (!verifyPaystackSignature(req)) {
+            console.warn('⚠️ Invalid webhook signature - possible attack');
+            return res.sendStatus(401);
+        }
+
         const event = req.body;
 
         if (event.event === 'charge.success') {
-            const paystackData = event.data;
-            const metadata = paystackData.metadata || {};
-            const userId = metadata.userId;
-            const plan = metadata.plan || 'semester';
-            const selectedPlan = PLANS[plan];
+            // ... rest of webhook code
+        }
 
-            if (userId && selectedPlan) {
-                const expiryDate = new Date();
-                expiryDate.setMonth(expiryDate.getMonth() + selectedPlan.durationMonths);
-
-                await User.findByIdAndUpdate(userId, {
-                    paymentStatus: 'active',
-                    paymentPlan: plan,
-                    paymentReference: paystackData.reference,
-                    paymentAmount: paystackData.amount / 100,
-                    paymentDate: new Date(),
-                    paymentExpiry: expiryDate,
-                    paymentMethod: paystackData.channel || 'paystack',
+        res.sendStatus(200);
+    } catch (error) {
+        console.error('Webhook error:', error);
+        res.sendStatus(500);
+    }
+});
 
                     // Sync ALL premium fields
                     isPremium: true,
