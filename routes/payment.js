@@ -25,6 +25,15 @@ const PLANS = {
     }
 };
 
+// ==================== VERIFY PAYSTACK SIGNATURE ====================
+function verifyPaystackSignature(req) {
+    const hash = crypto
+        .createHmac('sha512', process.env.PAYSTACK_SECRET_KEY)
+        .update(JSON.stringify(req.body))
+        .digest('hex');
+    return hash === req.headers['x-paystack-signature'];
+}
+
 // ==================== GET PLANS ====================
 router.get('/plans', async (req, res) => {
     res.json({
@@ -91,7 +100,7 @@ router.post('/initialize', protect, async (req, res) => {
                 plan: plan,
                 username: user.username
             },
-            callback_url: process.env.FRONTEND_URL + '/payment-success'
+            callback_url: (process.env.FRONTEND_URL || 'https://oau-exam-cbt-practice.vercel.app') + '/payment-success'
         });
 
         const options = {
@@ -208,6 +217,8 @@ router.get('/verify/:reference', protect, async (req, res) => {
                             // Also sync planType for users.js compatibility
                             planType: 'premium',
                             premiumExpiresAt: expiryDate,
+                            plan: plan,
+                            planExpiresAt: expiryDate,
 
                             // Add to history
                             $push: {
@@ -275,13 +286,15 @@ router.get('/verify/:reference', protect, async (req, res) => {
 router.get('/status', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('paymentStatus paymentPlan paymentExpiry paymentAmount paymentDate paymentReference paymentHistory isPremium premiumExpiry');
+            .select('paymentStatus paymentPlan paymentExpiry paymentAmount paymentDate paymentReference paymentHistory isPremium premiumExpiry premiumExpiresAt planType plan');
 
         const isExpired = user.paymentExpiry && new Date() > new Date(user.paymentExpiry);
 
         if (isExpired && user.paymentStatus === 'active') {
             user.paymentStatus = 'expired';
             user.isPremium = false;
+            user.planType = 'free';
+            user.plan = 'free';
             await user.save();
         }
 
@@ -298,13 +311,15 @@ router.get('/status', protect, async (req, res) => {
                 expiry: user.paymentExpiry,
                 isActive: isActive,
                 isExpired: isExpired,
-                daysLeft: user.paymentExpiry ? Math.ceil((new Date(user.paymentExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
+                daysLeft: user.paymentExpiry ? Math.max(0, Math.ceil((new Date(user.paymentExpiry) - new Date()) / (1000 * 60 * 60 * 24))) : 0,
                 history: user.paymentHistory || [],
                 reference: user.paymentReference || '',
-                isPremium: isActive
+                isPremium: isActive,
+                premiumExpiresAt: user.premiumExpiresAt || user.premiumExpiry
             }
         });
     } catch (error) {
+        console.error('Payment status error:', error);
         res.status(500).json({ error: 'Failed to get payment status' });
     }
 });
@@ -312,7 +327,7 @@ router.get('/status', protect, async (req, res) => {
 // ==================== PAYSTACK WEBHOOK ====================
 router.post('/webhook', async (req, res) => {
     try {
-        // ✅ Verify this is actually Paystack calling
+        // Verify this is actually Paystack calling
         if (!verifyPaystackSignature(req)) {
             console.warn('⚠️ Invalid webhook signature - possible attack');
             return res.sendStatus(401);
@@ -321,24 +336,34 @@ router.post('/webhook', async (req, res) => {
         const event = req.body;
 
         if (event.event === 'charge.success') {
-            // ... rest of webhook code
-        }
+            const paystackData = event.data;
+            const metadata = paystackData.metadata || {};
+            const userId = metadata.userId;
+            const plan = metadata.plan || 'semester';
+            const selectedPlan = PLANS[plan];
 
-        res.sendStatus(200);
-    } catch (error) {
-        console.error('Webhook error:', error);
-        res.sendStatus(500);
-    }
-});
+            if (userId && selectedPlan) {
+                // Calculate expiry
+                const expiryDate = new Date();
+                expiryDate.setMonth(expiryDate.getMonth() + (selectedPlan.durationMonths || 6));
 
-                    // Sync ALL premium fields
+                // Update user with premium status
+                await User.findByIdAndUpdate(userId, {
+                    paymentStatus: 'active',
+                    paymentPlan: plan,
+                    paymentReference: paystackData.reference,
+                    paymentAmount: paystackData.amount / 100,
+                    paymentDate: new Date(),
+                    paymentExpiry: expiryDate,
+                    paymentMethod: paystackData.channel || 'paystack',
                     isPremium: true,
                     premiumPlan: plan,
                     premiumActivatedAt: new Date(),
                     premiumExpiry: expiryDate,
                     planType: 'premium',
                     premiumExpiresAt: expiryDate,
-
+                    plan: plan,
+                    planExpiresAt: expiryDate,
                     $push: {
                         paymentHistory: {
                             reference: paystackData.reference,
@@ -347,10 +372,22 @@ router.post('/webhook', async (req, res) => {
                             date: new Date(),
                             status: 'success'
                         }
-                    }
+                    },
+                    $unset: { pendingPayment: '' }
                 });
 
                 console.log(`🌐 Webhook: Premium activated for user ${userId} until ${expiryDate.toISOString().split('T')[0]}`);
+                
+                // Send notification
+                try {
+                    const Notification = require('../models/Notification');
+                    await Notification.create({
+                        user: userId,
+                        title: '🎉 Payment Successful!',
+                        message: `Your ${selectedPlan.name} (₦${selectedPlan.amount}) is now active until ${expiryDate.toLocaleDateString()}. You now have access to ALL courses!`,
+                        type: 'success'
+                    });
+                } catch (e) { console.log('Webhook notification skipped:', e.message); }
             }
         }
 
