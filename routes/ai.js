@@ -5,10 +5,11 @@ const protect = auth.protect;
 const multer = require('multer');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 const https = require('https');
+const User = require('../models/User');
 
 // API Keys
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY; // For image analysis
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 
 // Models
 const MODELS = {
@@ -18,24 +19,93 @@ const MODELS = {
     lightweight: "gemma2-9b-it"
 };
 
-// Platform context
-const PLATFORM_CONTEXT = `
-You are an AI Study Assistant for a university CBT exam practice platform.
+// ==================== PLATFORM KNOWLEDGE CONTEXT ====================
+const PLATFORM_CONTEXT = `You are an AI Study Tutor for OAU Exam CBT Practice, a comprehensive exam preparation platform for Obafemi Awolowo University (OAU) students.
 
 PLATFORM DETAILS:
-- Exam Mode: Timed exams with random questions
-- Test Mode: Practice with hints available
-- Leaderboard: Top students ranked by performance
-- Dashboard: Shows pass/fail charts, weekly progress
+- Name: OAU Exam CBT Practice
+- Built by: FrancisTech (contact: francistech123@gmail.com)
+- Website: https://oau-exam-cbt-practice.vercel.app
+
+KEY PAGES:
+- /app - Main Dashboard with stats, progress tracking, and leaderboard
+- /exam - Exam Mode (timed, no hints, anti-cheat protection)
+- /test - Test Mode (timed, hints available for each question)
+- /chat - AI Tutor (this page - powered by FrancisTech & Gemini Vision)
+- /payment - Premium Upgrade page
+- /leaderboard - Student rankings
+- /profile - User profile & settings
+
+PRICING:
+- Semester Plan: ₦2,000 Naira (6 months, covers 1 semester)
+- Full Session Plan: ₦3,500 Naira (12 months, covers full academic year)
+- Free users: Limited to 10 free courses only
+
+FREE COURSES AVAILABLE:
+CHM 102, MTH 102, GET 102, GST 111, GST 112, ACC 102, AGR 102, ENG 102, EDU 102, ECO 102
+
+PREMIUM FEATURES:
+- All 72+ courses across 15 faculties
+- 45,000+ question bank
+- AI Tutor with file analysis (Gemini Vision)
+- Performance analytics
+- Leaderboard rankings
+- Study streak tracking
+
+AVAILABLE FACULTIES:
+Agriculture, Arts, Law, Science, Social Sciences, Education, Pharmacy, Technology, 
+Administration, Environmental Design and Management, Basic Medical Sciences, 
+Clinical Sciences, Dentistry, Computing, General Studies
+
+CONTACT:
+Email: francistech123@gmail.com
+Developer: FrancisTech
 
 FORMATTING RULES:
 - For math: Use LaTeX with $$ for display math or $ for inline math
 - Use \\frac{}{} for fractions, \\sqrt{} for square roots
-- Keep responses helpful and student-friendly
-- Show step-by-step solutions
-`;
+- Use \`\`\` for code blocks with language specification
+- Keep responses helpful, encouraging, and student-friendly
+- Show step-by-step solutions for problems
+- When analyzing images/PDFs, extract all text and explain clearly
+- If asked about the platform, provide accurate information from the context above
+- Never mention Groq or any underlying AI provider - say "Powered by FrancisTech" if asked`;
 
-// In-memory chat history
+// ==================== PREMIUM CHECK MIDDLEWARE ====================
+async function checkPremiumAccess(req, res, next) {
+    try {
+        const user = await User.findById(req.user._id)
+            .select('isPremium premiumExpiry paymentStatus paymentExpiry planType premiumExpiresAt isAdmin');
+
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+
+        // Check premium from all sources
+        const isPremiumActive = 
+            user.isAdmin ||
+            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry)) ||
+            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
+            ((user.planType === 'premium' || user.planType === 'trial') && user.premiumExpiresAt && new Date() < new Date(user.premiumExpiresAt));
+
+        if (!isPremiumActive) {
+            return res.status(403).json({ 
+                error: 'Premium subscription required',
+                message: 'The AI Tutor is a premium feature. Upgrade to Premium (₦2,000/semester or ₦3,500/session) for unlimited access.',
+                code: 'PREMIUM_REQUIRED',
+                upgradeUrl: '/payment'
+            });
+        }
+
+        req.isPremium = true;
+        next();
+    } catch (error) {
+        console.error('Premium check error:', error);
+        res.status(500).json({ error: 'Failed to verify premium status' });
+    }
+}
+
+// ==================== IN-MEMORY CHAT HISTORY ====================
 const chatHistory = {};
 
 function getUserHistory(userId) {
@@ -45,7 +115,7 @@ function getUserHistory(userId) {
     return chatHistory[userId];
 }
 
-// Call Groq API for text
+// ==================== GROQ API CALL ====================
 function callGroqAPI(messages, apiKey, model) {
     return new Promise((resolve, reject) => {
         const data = JSON.stringify({
@@ -89,10 +159,10 @@ function callGroqAPI(messages, apiKey, model) {
     });
 }
 
-// Call Gemini API for image analysis
-async function analyzeImageWithGemini(imageBase64, mimeType, question) {
+// ==================== GEMINI VISION API CALL ====================
+async function analyzeWithGeminiVision(imageBase64, mimeType, question) {
     return new Promise((resolve, reject) => {
-        const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this image carefully. ${question || 'What is in this image? If it contains a question, solve it step-by-step. If it contains math, use LaTeX formatting. If it contains a diagram or problem, explain it clearly.'}`;
+        const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this file carefully. ${question || 'What is in this file? If it contains a question or problem, solve it step-by-step. If it contains math, use LaTeX formatting. If it contains text, extract and explain it. If it contains a diagram, describe and explain it clearly.'}`;
         
         const data = JSON.stringify({
             contents: [{
@@ -102,8 +172,9 @@ async function analyzeImageWithGemini(imageBase64, mimeType, question) {
                 ]
             }],
             generationConfig: {
-                temperature: 0.7,
-                maxOutputTokens: 4096
+                temperature: 0.4,
+                maxOutputTokens: 4096,
+                topP: 0.95
             }
         });
 
@@ -126,7 +197,7 @@ async function analyzeImageWithGemini(imageBase64, mimeType, question) {
                     if (jsonResponse.error) {
                         reject(new Error(jsonResponse.error.message));
                     } else {
-                        const text = jsonResponse.candidates?.[0]?.content?.parts?.[0]?.text || 'Could not analyze the image.';
+                        const text = jsonResponse.candidates?.[0]?.content?.parts?.[0]?.text || 'Could not analyze this file.';
                         resolve(text);
                     }
                 } catch (e) {
@@ -140,19 +211,19 @@ async function analyzeImageWithGemini(imageBase64, mimeType, question) {
     });
 }
 
-// Try multiple models with fallback
+// ==================== FALLBACK ACROSS MODELS ====================
 async function callGroqWithFallback(messages, apiKey, preferredModel = MODELS.primary) {
     const modelsToTry = [preferredModel, MODELS.fast, MODELS.longContext, MODELS.lightweight];
     const errors = [];
     
     for (const model of modelsToTry) {
         try {
-            console.log(`🔄 Trying Groq model: ${model}...`);
+            console.log(`🔄 Trying model: ${model}...`);
             const response = await callGroqAPI(messages, apiKey, model);
-            console.log(`✅ Success with model: ${model}`);
+            console.log(`✅ Success with: ${model}`);
             return { response, modelUsed: model };
         } catch (error) {
-            console.log(`❌ Model ${model} failed: ${error.message}`);
+            console.log(`❌ ${model} failed: ${error.message}`);
             errors.push({ model, error: error.message });
         }
     }
@@ -161,7 +232,7 @@ async function callGroqWithFallback(messages, apiKey, preferredModel = MODELS.pr
 }
 
 // ==================== TEXT CHAT ENDPOINT ====================
-router.post('/chat', protect, async (req, res) => {
+router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, modelPreference } = req.body;
         
@@ -183,18 +254,17 @@ router.post('/chat', protect, async (req, res) => {
         else if (modelPreference === 'long') selectedModel = MODELS.longContext;
         else if (modelPreference === 'light') selectedModel = MODELS.lightweight;
 
-        let systemPrompt = `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Provide clear, step-by-step explanations.`;
+        let systemPrompt = PLATFORM_CONTEXT;
 
         if (thinkMode) {
-            systemPrompt += ` Provide EXTREMELY detailed step-by-step reasoning.`;
+            systemPrompt += `\n\nDEEP REASONING MODE: Provide EXTREMELY detailed step-by-step reasoning. Break down every step, explain your thought process, and be as thorough as possible. Think out loud.`;
         }
 
         const messages = [{ role: 'system', content: systemPrompt }];
         const recentHistory = history.slice(-10);
         messages.push(...recentHistory);
-        messages.push({ role: 'user', content: message });
 
-        console.log(`🤖 Calling Groq API with model: ${selectedModel}...`);
+        console.log(`🤖 Chat request - Model: ${selectedModel}, ThinkMode: ${thinkMode}`);
 
         const { response: aiResponse, modelUsed } = await callGroqWithFallback(messages, GROQ_API_KEY, selectedModel);
 
@@ -209,36 +279,87 @@ router.post('/chat', protect, async (req, res) => {
 
     } catch (error) {
         console.error('AI chat error:', error.message);
-        res.status(500).json({ error: 'Failed to get AI response: ' + error.message });
+        res.status(500).json({ error: 'Failed to get AI response. Please try again.' });
     }
 });
 
-// ==================== IMAGE UPLOAD ENDPOINT (Uses Gemini Vision) ====================
-router.post('/upload-image', protect, upload.single('image'), async (req, res) => {
+// ==================== CHAT WITH VISION (Text + File Analysis) ====================
+router.post('/chat-with-vision', protect, checkPremiumAccess, upload.single('file'), async (req, res) => {
+    try {
+        const { message, conversationId, thinkMode, fileData, fileType } = req.body;
+        
+        // Handle both file upload and base64 data
+        let imageBase64, mimeType;
+        
+        if (req.file) {
+            // File uploaded via multer
+            imageBase64 = req.file.buffer.toString('base64');
+            mimeType = req.file.mimetype;
+        } else if (fileData) {
+            // Base64 data from frontend
+            imageBase64 = fileData.replace(/^data:.*?;base64,/, '');
+            mimeType = fileType === 'pdf' ? 'application/pdf' : 'image/jpeg';
+        } else {
+            return res.status(400).json({ error: 'No file provided for analysis' });
+        }
+
+        if (!GEMINI_API_KEY) {
+            return res.status(500).json({ error: 'Vision analysis not configured. Please set GEMINI_API_KEY.' });
+        }
+
+        const convId = conversationId || 'default';
+        const history = getUserHistory(convId);
+
+        const userMessage = message || 'Analyze this file';
+        history.push({ role: 'user', content: `[File uploaded: ${fileType || mimeType}] ${userMessage}` });
+
+        console.log(`👁️ Vision analysis request - Type: ${fileType || mimeType}`);
+
+        // Analyze with Gemini Vision
+        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, userMessage);
+
+        history.push({ role: 'assistant', content: analysis });
+
+        res.json({ 
+            success: true, 
+            response: analysis,
+            analysis: analysis,
+            conversationId: convId,
+            modelUsed: 'Gemini 1.5 Flash (Vision)'
+        });
+
+    } catch (error) {
+        console.error('Vision chat error:', error.message);
+        res.status(500).json({ error: 'Failed to analyze file: ' + error.message });
+    }
+});
+
+// ==================== IMAGE UPLOAD ENDPOINT (Legacy - redirects to vision) ====================
+router.post('/upload-image', protect, checkPremiumAccess, upload.single('image'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
 
         if (!GEMINI_API_KEY) {
-            return res.status(500).json({ error: 'Image analysis not configured. Please set GEMINI_API_KEY for vision capabilities.' });
+            return res.status(500).json({ error: 'Vision analysis not configured. Please set GEMINI_API_KEY.' });
         }
 
         const caption = req.body.caption || '';
-        const base64Image = req.file.buffer.toString('base64');
+        const imageBase64 = req.file.buffer.toString('base64');
         const mimeType = req.file.mimetype;
 
-        console.log(`📷 Analyzing ${mimeType} image...`);
+        console.log(`📷 Image analysis - Type: ${mimeType}`);
 
-        // Analyze image with Gemini Vision
-        const analysis = await analyzeImageWithGemini(base64Image, mimeType, caption);
+        // Analyze with Gemini Vision
+        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, caption);
 
-        // Also get a conversational response from Groq based on the analysis
+        // Enhance with Groq if available
         if (GROQ_API_KEY) {
             try {
                 const groqMessages = [
-                    { role: 'system', content: `${PLATFORM_CONTEXT}\n\nYou are a helpful study assistant. Based on the image analysis below, provide a friendly, helpful response to the student.` },
-                    { role: 'user', content: `Image analysis result: ${analysis}\n\nStudent's question: ${caption || 'Please explain what you see in this image.'}\n\nProvide a helpful response.` }
+                    { role: 'system', content: PLATFORM_CONTEXT },
+                    { role: 'user', content: `Image analysis: ${analysis}\n\nStudent's question: ${caption || 'Explain this image'}\n\nProvide a helpful, educational response.` }
                 ];
                 
                 const groqResponse = await callGroqAPI(groqMessages, GROQ_API_KEY, MODELS.primary);
@@ -249,7 +370,7 @@ router.post('/upload-image', protect, upload.single('image'), async (req, res) =
                     analysis: analysis
                 });
             } catch (groqError) {
-                console.log('Groq enhancement failed, returning raw analysis:', groqError.message);
+                console.log('Groq enhancement failed, returning raw analysis');
             }
         }
 
@@ -264,8 +385,41 @@ router.post('/upload-image', protect, upload.single('image'), async (req, res) =
     }
 });
 
+// ==================== ANALYZE FILE (PDF/Image) ====================
+router.post('/analyze-file', protect, checkPremiumAccess, async (req, res) => {
+    try {
+        const { fileData, fileType, caption } = req.body;
+
+        if (!fileData) {
+            return res.status(400).json({ error: 'No file data provided' });
+        }
+
+        if (!GEMINI_API_KEY) {
+            return res.status(500).json({ error: 'Vision analysis not configured.' });
+        }
+
+        const imageBase64 = fileData.replace(/^data:.*?;base64,/, '');
+        const mimeType = fileType === 'pdf' ? 'application/pdf' : 'image/jpeg';
+
+        console.log(`📄 File analysis - Type: ${fileType}`);
+
+        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, caption || 'Analyze this file');
+
+        res.json({ 
+            success: true, 
+            analysis: analysis,
+            response: analysis,
+            modelUsed: 'Gemini 1.5 Flash (Vision)'
+        });
+
+    } catch (error) {
+        console.error('File analysis error:', error.message);
+        res.status(500).json({ error: 'Failed to analyze file: ' + error.message });
+    }
+});
+
 // ==================== CONVERSATION MANAGEMENT ====================
-router.post('/new-conversation', protect, (req, res) => {
+router.post('/new-conversation', protect, checkPremiumAccess, (req, res) => {
     const convId = 'conv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
     chatHistory[convId] = [];
     res.json({ success: true, conversationId: convId });
@@ -275,7 +429,12 @@ router.get('/conversations', protect, (req, res) => {
     const conversations = Object.keys(chatHistory).map(id => {
         const msgs = chatHistory[id];
         const firstMsg = msgs.length > 0 ? msgs[0].content.substring(0, 50) : 'Empty conversation';
-        return { id, title: firstMsg, messageCount: msgs.length, createdAt: parseInt(id.split('_')[1]) || Date.now() };
+        return { 
+            id, 
+            title: firstMsg, 
+            messageCount: msgs.length, 
+            createdAt: parseInt(id.split('_')[1]) || Date.now() 
+        };
     }).sort((a, b) => b.createdAt - a.createdAt);
     res.json({ success: true, conversations });
 });
@@ -290,6 +449,7 @@ router.delete('/conversation/:id', protect, (req, res) => {
     res.json({ success: true });
 });
 
+// ==================== UTILITY ENDPOINTS ====================
 router.get('/models', protect, (req, res) => {
     res.json({ 
         success: true, 
@@ -301,10 +461,11 @@ router.get('/models', protect, (req, res) => {
 router.get('/health', async (req, res) => {
     res.json({ 
         status: 'ready', 
-        provider: 'Groq + Gemini Vision',
+        provider: 'FrancisTech AI (Groq + Gemini Vision)',
         groqConfigured: !!GROQ_API_KEY,
         geminiConfigured: !!GEMINI_API_KEY,
-        models: MODELS
+        models: MODELS,
+        features: ['Text Chat', 'Image Analysis', 'PDF Analysis', 'Math with LaTeX', 'Code Formatting']
     });
 });
 
