@@ -8,42 +8,35 @@ const { protect } = require('../middleware/auth');
 router.get('/check', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('isPremium premiumExpiry premiumPlan paymentStatus paymentPlan paymentExpiry faculty');
+            .select('isPremium premiumExpiry premiumPlan premiumActivatedAt faculty fullName');
         
-        console.log('🔍 Access check for:', user.username || user.fullName);
-        console.log('  - isPremium:', user.isPremium);
-        console.log('  - premiumExpiry:', user.premiumExpiry);
-        console.log('  - paymentStatus:', user.paymentStatus);
+        // Use the isPremiumActive() method from the model if it exists,
+        // otherwise check manually
+        const isPremium = user.isPremium && 
+                         user.premiumExpiry && 
+                         new Date() < new Date(user.premiumExpiry);
         
-        // Check premium from BOTH possible fields (isPremium OR paymentStatus)
-        const hasPremiumAccess = (
-            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
-            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry))
-        );
+        console.log('🔍 Access check:', user.fullName, '| Premium:', isPremium);
         
-        const premiumExpiryDate = user.premiumExpiry || user.paymentExpiry;
-        
-        console.log('  - hasPremiumAccess:', hasPremiumAccess);
-        
-        // Get free courses for this user's faculty
-        const freeCourses = !hasPremiumAccess ? await getFreeCoursesForFaculty(user.faculty) : [];
+        // Get free courses for this user
+        const freeCourses = !isPremium ? await getFreeCoursesForFaculty(user.faculty) : [];
         
         res.json({
             success: true,
-            isPremium: hasPremiumAccess,
-            plan: user.premiumPlan || user.paymentPlan || 'free',
-            expiry: premiumExpiryDate,
-            daysLeft: premiumExpiryDate ? 
-                Math.ceil((new Date(premiumExpiryDate) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
+            isPremium,
+            plan: user.premiumPlan || 'free',
+            expiry: user.premiumExpiry,
+            daysLeft: user.premiumExpiry ? 
+                Math.ceil((new Date(user.premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
             access: {
-                examMode: hasPremiumAccess,
-                testMode: true,
-                aiAssistant: hasPremiumAccess,
-                leaderboard: true,
-                allCourses: hasPremiumAccess,
-                freeCourses: !hasPremiumAccess ? freeCourses : []
+                examMode: true,           // Exam mode available to all
+                testMode: true,           // Test mode available to all
+                aiAssistant: isPremium,   // AI only for premium
+                leaderboard: true,        // Available to all
+                allCourses: isPremium,    // All courses for premium
+                freeCourses: !isPremium ? freeCourses : []
             },
-            freeCourses: !hasPremiumAccess ? freeCourses : null
+            freeCourses: !isPremium ? freeCourses : null
         });
     } catch (error) {
         console.error('❌ Access check error:', error);
@@ -53,47 +46,27 @@ router.get('/check', protect, async (req, res) => {
 
 // ==================== GET FREE COURSES FOR A FACULTY ====================
 async function getFreeCoursesForFaculty(faculty) {
-    if (!faculty) return [];
+    // Fixed 10 free courses
+    const FREE_COURSE_CODES = [
+        'CHM 102', 'MTH 102', 'GET 102', 'GST 111', 'GST 112',
+        'ACC 102', 'AGR 102', 'ENG 102', 'EDU 102', 'ECO 102'
+    ];
     
     try {
-        // Define the 10 fixed free courses (same as frontend)
-        const FREE_COURSE_CODES = [
-            'CHM 102', 'MTH 102', 'GET 102', 'GST 111', 'GST 112',
-            'ACC 102', 'AGR 102', 'ENG 102', 'EDU 102', 'ECO 102'
-        ];
-        
-        const allFreeCourses = await Course.find({
+        const courses = await Course.find({
             code: { $in: FREE_COURSE_CODES },
             isActive: true
         });
         
-        // Also get courses specifically for this user's faculty
-        const facultyCourses = await Course.find({
-            faculties: faculty,
-            level: '100',
-            isActive: true,
-            code: { $in: FREE_COURSE_CODES }
-        });
-        
-        // Combine and deduplicate
-        const combined = [...allFreeCourses, ...facultyCourses];
-        const unique = [];
-        const seen = new Set();
-        for (const c of combined) {
-            if (!seen.has(c.code)) {
-                seen.add(c.code);
-                unique.push({
-                    code: c.code,
-                    name: c.name,
-                    semester: c.semester,
-                    testSettings: c.testSettings,
-                    examSettings: c.examSettings,
-                    theme: c.theme || {}
-                });
-            }
-        }
-        
-        return unique.slice(0, 5); // Return max 5 free courses
+        return courses.map(c => ({
+            code: c.code,
+            name: c.name,
+            semester: c.semester,
+            faculty: c.faculty,
+            testSettings: c.testSettings,
+            examSettings: c.examSettings,
+            theme: c.theme || {}
+        }));
     } catch(e) {
         console.error('Free courses error:', e);
         return [];
@@ -105,18 +78,18 @@ router.get('/can-access/:courseCode', protect, async (req, res) => {
     try {
         const { courseCode } = req.params;
         const user = await User.findById(req.user._id)
-            .select('isPremium premiumExpiry paymentStatus paymentExpiry faculty');
+            .select('isPremium premiumExpiry faculty');
         
-        const hasPremiumAccess = (
-            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
-            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry))
-        );
+        const isPremium = user.isPremium && 
+                         user.premiumExpiry && 
+                         new Date() < new Date(user.premiumExpiry);
         
-        if (hasPremiumAccess) {
+        // Premium users can access all
+        if (isPremium) {
             return res.json({ success: true, canAccess: true, isPremium: true });
         }
         
-        // Check if it's one of the 10 free courses
+        // Free users: check if course is in the 10 free courses
         const FREE_COURSE_CODES = [
             'CHM 102', 'MTH 102', 'GET 102', 'GST 111', 'GST 112',
             'ACC 102', 'AGR 102', 'ENG 102', 'EDU 102', 'ECO 102'
@@ -128,7 +101,7 @@ router.get('/can-access/:courseCode', protect, async (req, res) => {
             success: true, 
             canAccess, 
             isPremium: false,
-            message: canAccess ? 'Course available in free plan' : 'This course requires premium access'
+            message: canAccess ? '✅ Free course' : '🔒 Premium required'
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
@@ -163,33 +136,31 @@ router.post('/activate', protect, async (req, res) => {
         } else if (duration === 'year') {
             expiry.setFullYear(expiry.getFullYear() + 1);
         } else {
-            expiry.setMonth(expiry.getMonth() + 4);
+            expiry.setMonth(expiry.getMonth() + 4); // Default semester
         }
         
-        // Set BOTH premium fields for compatibility
         const user = await User.findByIdAndUpdate(
             req.user._id,
             {
                 isPremium: true,
                 premiumExpiry: expiry,
                 premiumPlan: plan || 'semester',
-                premiumActivatedAt: new Date(),
-                paymentStatus: 'active',
-                paymentExpiry: expiry,
-                paymentPlan: plan || 'semester'
+                premiumActivatedAt: new Date()
             },
             { new: true }
-        ).select('isPremium premiumExpiry premiumPlan paymentStatus paymentExpiry');
+        ).select('isPremium premiumExpiry premiumPlan premiumActivatedAt');
+        
+        console.log('✅ Premium activated for:', req.user.username || req.user.fullName);
         
         res.json({
             success: true,
             isPremium: true,
             premiumExpiry: user.premiumExpiry,
-            premiumPlan: user.premiumPlan || user.paymentPlan,
+            premiumPlan: user.premiumPlan,
             message: '✅ Premium activated successfully!'
         });
     } catch (error) {
-        console.error('Activation error:', error);
+        console.error('❌ Activation error:', error);
         res.status(500).json({ success: false, error: error.message });
     }
 });
@@ -198,17 +169,16 @@ router.post('/activate', protect, async (req, res) => {
 router.get('/ai-access', protect, async (req, res) => {
     try {
         const user = await User.findById(req.user._id)
-            .select('isPremium premiumExpiry paymentStatus paymentExpiry');
+            .select('isPremium premiumExpiry');
         
-        const hasPremiumAccess = (
-            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
-            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry))
-        );
+        const isPremium = user.isPremium && 
+                         user.premiumExpiry && 
+                         new Date() < new Date(user.premiumExpiry);
         
         res.json({
             success: true,
-            aiAllowed: hasPremiumAccess,
-            message: hasPremiumAccess ? 'AI Assistant available' : 'AI Assistant requires premium'
+            aiAllowed: isPremium,
+            message: isPremium ? 'AI Assistant available' : 'AI requires premium'
         });
     } catch (error) {
         res.status(500).json({ error: error.message });
