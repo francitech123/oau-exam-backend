@@ -30,7 +30,6 @@ async function checkTestAchievements(user) {
     const achievements = user.achievements || [];
     let newAchievements = [];
     
-    // First test
     if (user.testsTaken === 1 && !achievements.find(a => a.title === 'First Test')) {
         newAchievements.push({
             title: 'First Test',
@@ -40,7 +39,6 @@ async function checkTestAchievements(user) {
         });
     }
     
-    // 5 tests
     if (user.testsTaken >= 5 && !achievements.find(a => a.title === 'Practice Master')) {
         newAchievements.push({
             title: 'Practice Master',
@@ -50,7 +48,6 @@ async function checkTestAchievements(user) {
         });
     }
     
-    // 10 tests
     if (user.testsTaken >= 10 && !achievements.find(a => a.title === 'Test Warrior')) {
         newAchievements.push({
             title: 'Test Warrior',
@@ -60,7 +57,6 @@ async function checkTestAchievements(user) {
         });
     }
     
-    // 25 tests
     if (user.testsTaken >= 25 && !achievements.find(a => a.title === 'Test Champion')) {
         newAchievements.push({
             title: 'Test Champion',
@@ -70,8 +66,7 @@ async function checkTestAchievements(user) {
         });
     }
     
-    // Perfect test score
-    const lastScore = user.scores[user.scores.length - 1];
+    const lastScore = user.scores && user.scores.length > 0 ? user.scores[user.scores.length - 1] : null;
     if (lastScore && lastScore.percentage === 100 && !achievements.find(a => a.title === 'Perfect Practice')) {
         newAchievements.push({
             title: 'Perfect Practice',
@@ -81,7 +76,6 @@ async function checkTestAchievements(user) {
         });
     }
     
-    // Streak achievement
     if (user.currentStreak >= 7 && !achievements.find(a => a.title === 'Weekly Warrior')) {
         newAchievements.push({
             title: 'Weekly Warrior',
@@ -101,21 +95,20 @@ async function checkTestAchievements(user) {
 // ==================== TEST SESSION SUBMIT ====================
 router.post('/session/submit', protect, async (req, res) => {
     try {
-        const { courseCode, correctCount, totalQuestions, timeSpent, percentage, score } = req.body;
+        const { courseCode, correctCount, totalQuestions, timeSpent, percentage, score, questions } = req.body;
         
-        // Handle both field naming conventions
         const correct = correctCount || score || 0;
         const total = totalQuestions || 0;
         const pct = percentage || (total > 0 ? Math.round((correct / total) * 100) : 0);
         
-        console.log(`🧪 Test submission:`, { courseCode, correct, total, pct, timeSpent });
+        console.log(`🧪 Test submission:`, { courseCode, correct, total, pct, timeSpent, questionsCount: questions?.length });
         
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        // Save score to user's scores array
         if (!user.scores) user.scores = [];
         
+        // Build score object with questions if provided
         const newScore = {
             course: courseCode || 'Unknown',
             courseCode: courseCode || 'Unknown',
@@ -127,6 +120,11 @@ router.post('/session/submit', protect, async (req, res) => {
             timeSpent: timeSpent || 0,
             date: new Date()
         };
+        
+        // Store questions with user answers for review
+        if (questions && Array.isArray(questions)) {
+            newScore.questions = questions;
+        }
         
         user.scores.push(newScore);
         
@@ -155,7 +153,7 @@ router.post('/session/submit', protect, async (req, res) => {
         if (user.scores.length > 0) {
             const sum = user.scores.reduce((total, s) => total + (s.percentage || 0), 0);
             user.averageScore = Math.round(sum / user.scores.length);
-            console.log(`📊 New average score: ${user.averageScore}% (based on ${user.scores.length} scores)`);
+            console.log(`📊 New average score: ${user.averageScore}% (${user.scores.length} scores)`);
         }
         
         // Update streak
@@ -190,7 +188,6 @@ router.post('/session/submit', protect, async (req, res) => {
         // Create notification
         let notificationMessage = '';
         let notificationType = 'success';
-        let notificationTitle = '🧪 Test Completed!';
         
         if (pct >= 70) {
             notificationMessage = `🎉 Great work! You scored ${pct}% on the ${courseCode} practice test. You're well prepared for the exam!`;
@@ -206,7 +203,7 @@ router.post('/session/submit', protect, async (req, res) => {
         try {
             await Notification.create({
                 user: user._id,
-                title: notificationTitle,
+                title: '🧪 Test Completed!',
                 message: notificationMessage,
                 type: notificationType,
                 isRead: false
@@ -219,7 +216,6 @@ router.post('/session/submit', protect, async (req, res) => {
         // Update leaderboard
         await updateLeaderboardRanks();
         
-        // Get updated user for response
         const updatedUser = await User.findById(user._id).select('testsTaken examsTaken averageScore currentStreak leaderboardRank scores');
         
         res.json({ 
@@ -245,19 +241,9 @@ router.post('/session/submit', protect, async (req, res) => {
 router.post('/session/start', protect, async (req, res) => {
     try {
         const { courseCode } = req.body;
-        
-        if (!courseCode) {
-            return res.status(400).json({ error: 'Course code is required' });
-        }
-        
+        if (!courseCode) return res.status(400).json({ error: 'Course code required' });
         console.log(`🧪 Test session started: ${req.user.username} - ${courseCode}`);
-        
-        res.json({ 
-            success: true, 
-            message: 'Test session started',
-            courseCode: courseCode
-        });
-        
+        res.json({ success: true, message: 'Test session started', courseCode });
     } catch (error) {
         console.error('Test session start error:', error);
         res.status(500).json({ error: 'Failed to start test session' });
@@ -272,18 +258,15 @@ router.get('/stats', protect, async (req, res) => {
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        // Calculate average from scores array
         let avgScore = user.averageScore || 0;
         if (user.scores && user.scores.length > 0 && !avgScore) {
             const sum = user.scores.reduce((total, s) => total + (s.percentage || 0), 0);
             avgScore = Math.round(sum / user.scores.length);
         }
         
-        // Get test-specific scores
-        const testScores = user.scores ? user.scores.filter(s => s.mode === 'test') : [];
-        const examScores = user.scores ? user.scores.filter(s => s.mode === 'exam') : [];
+        const testScores = (user.scores || []).filter(s => s.mode === 'test');
+        const examScores = (user.scores || []).filter(s => s.mode === 'exam');
         
-        // Calculate test average
         let testAvg = 0;
         if (testScores.length > 0) {
             const sum = testScores.reduce((total, s) => total + (s.percentage || 0), 0);
@@ -301,12 +284,11 @@ router.get('/stats', protect, async (req, res) => {
                 averageScore: avgScore,
                 testAverage: testAvg,
                 leaderboardRank: user.leaderboardRank || 0,
-                testScores: testScores.slice(-10), // Last 10 test scores
-                examScores: examScores.slice(-10), // Last 10 exam scores
+                testScores: testScores.slice(-10),
+                examScores: examScores.slice(-10),
                 achievements: user.achievements || []
             }
         });
-        
     } catch (error) {
         console.error('Test stats error:', error);
         res.status(500).json({ error: 'Failed to fetch test stats' });
@@ -321,27 +303,19 @@ router.get('/history', protect, async (req, res) => {
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        // Get test scores from user's scores array
         const testScores = (user.scores || []).filter(s => s.mode === 'test');
-        
-        // Get recent test scores from Score model
-        const recentTestScores = await Score.find({ 
-            user: req.user._id, 
-            mode: 'test' 
-        })
-            .sort({ createdAt: -1 })
-            .limit(20);
+        const recentTestScores = await Score.find({ user: req.user._id, mode: 'test' })
+            .sort({ createdAt: -1 }).limit(20);
         
         res.json({
             success: true,
-            testScores: testScores,
-            recentTestScores: recentTestScores,
+            testScores,
+            recentTestScores,
             stats: {
                 testsTaken: user.testsTaken || 0,
                 averageScore: user.averageScore || 0
             }
         });
-        
     } catch (error) {
         console.error('Test history error:', error);
         res.status(500).json({ error: error.message });
@@ -358,13 +332,10 @@ router.get('/analytics', protect, async (req, res) => {
         
         const testScores = (user.scores || []).filter(s => s.mode === 'test');
         
-        // Calculate performance over time
         const performanceByDate = {};
         testScores.forEach(s => {
             const date = new Date(s.date).toLocaleDateString();
-            if (!performanceByDate[date]) {
-                performanceByDate[date] = { total: 0, count: 0 };
-            }
+            if (!performanceByDate[date]) performanceByDate[date] = { total: 0, count: 0 };
             performanceByDate[date].total += s.percentage || 0;
             performanceByDate[date].count += 1;
         });
@@ -374,13 +345,10 @@ router.get('/analytics', protect, async (req, res) => {
             average: Math.round(data.total / data.count)
         }));
         
-        // Course-wise performance
         const coursePerformance = {};
         testScores.forEach(s => {
             const code = s.courseCode || 'Unknown';
-            if (!coursePerformance[code]) {
-                coursePerformance[code] = { total: 0, count: 0, best: 0 };
-            }
+            if (!coursePerformance[code]) coursePerformance[code] = { total: 0, count: 0, best: 0 };
             coursePerformance[code].total += s.percentage || 0;
             coursePerformance[code].count += 1;
             coursePerformance[code].best = Math.max(coursePerformance[code].best, s.percentage || 0);
@@ -399,11 +367,10 @@ router.get('/analytics', protect, async (req, res) => {
                 totalTests: user.testsTaken || 0,
                 averageScore: user.averageScore || 0,
                 currentStreak: user.currentStreak || 0,
-                performanceTrend: performanceTrend.slice(-14), // Last 14 days
-                courseAnalytics: courseAnalytics
+                performanceTrend: performanceTrend.slice(-14),
+                courseAnalytics
             }
         });
-        
     } catch (error) {
         console.error('Test analytics error:', error);
         res.status(500).json({ error: 'Failed to fetch analytics' });
