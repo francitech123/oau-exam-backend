@@ -849,4 +849,48 @@ router.delete('/account', protect, async (req, res) => {
     }
 });
 
+// ==================== ONE-TIME MIGRATION: Add verification fields ====================
+router.post('/migrate-verification-fields', async (req, res) => {
+    try {
+        const result = await User.updateMany(
+            { 
+                $or: [
+                    { verificationCode: { $exists: false } },
+                    { pendingSessionToken: { $exists: false } }
+                ]
+            },
+            { 
+                $set: { 
+                    verificationCode: '', 
+                    verificationCodeExpiry: null, 
+                    pendingSessionToken: '' 
+                } 
+            }
+        );
+        
+        // Also clear all existing sessions so users can login directly
+        const clearResult = await User.updateMany(
+            { sessionToken: { $ne: '' } },
+            { 
+                $set: { 
+                    sessionToken: '', 
+                    sessionExpiry: null,
+                    verificationCode: '',
+                    verificationCodeExpiry: null,
+                    pendingSessionToken: ''
+                } 
+            }
+        );
+        
+        res.json({ 
+            success: true, 
+            message: `Migration complete. ${result.modifiedCount} users updated with verification fields. ${clearResult.modifiedCount} sessions cleared.`,
+            updatedUsers: result.modifiedCount,
+            clearedSessions: clearResult.modifiedCount
+        });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 module.exports = router;
