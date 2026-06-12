@@ -164,6 +164,60 @@ const connectDB = async () => {
         setTimeout(connectDB, 5000);
     }
 };
+const connectDB = async () => {
+    try {
+        await mongoose.connect(process.env.MONGODB_URI, {
+            maxPoolSize: 10,
+            serverSelectionTimeoutMS: 5000,
+            socketTimeoutMS: 45000
+        });
+        console.log('✅ MongoDB connected');
+        
+        // ==================== ONE-TIME SCHEMA MIGRATION ====================
+        // Add verification fields to all existing users
+        const db = mongoose.connection.db;
+        const usersCollection = db.collection('users');
+        
+        // Add missing fields to documents that don't have them
+        const result = await usersCollection.updateMany(
+            { verificationCode: { $exists: false } },
+            { 
+                $set: { 
+                    verificationCode: '', 
+                    verificationCodeExpiry: null, 
+                    pendingSessionToken: '' 
+                } 
+            }
+        );
+        
+        if (result.modifiedCount > 0) {
+            console.log(`✅ Migrated ${result.modifiedCount} users with verification fields`);
+        }
+        
+        // Also clear all sessions so everyone can login directly
+        const clearResult = await usersCollection.updateMany(
+            { sessionToken: { $ne: '' } },
+            { 
+                $set: { 
+                    sessionToken: '', 
+                    sessionExpiry: null,
+                    verificationCode: '',
+                    verificationCodeExpiry: null,
+                    pendingSessionToken: ''
+                } 
+            }
+        );
+        
+        if (clearResult.modifiedCount > 0) {
+            console.log(`✅ Cleared ${clearResult.modifiedCount} active sessions`);
+        }
+        // ==================== END MIGRATION ====================
+        
+    } catch (error) {
+        console.error('❌ MongoDB error:', error.message);
+        process.exit(1);
+    }
+};
 
 // ==================== START ====================
 const PORT = process.env.PORT || 5000;
