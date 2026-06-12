@@ -32,6 +32,61 @@ router.get('/my-messages', protect, async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
+// ==================== GUEST: SEND MESSAGE (NO LOGIN REQUIRED) ====================
+router.post('/guest/send', async (req, res) => {
+    try {
+        const { guestId, guestName, message, category } = req.body;
+        
+        if (!guestId || !guestName) {
+            return res.status(400).json({ error: 'Guest ID and name are required' });
+        }
+        if (!message || message.trim().length < 3) {
+            return res.status(400).json({ error: 'Message must be at least 3 characters' });
+        }
+        
+        const chat = await Chat.create({
+            user: null, // Guest users have no user ID
+            userName: guestName.trim(),
+            userEmail: `guest_${guestId}@guest.com`,
+            message: message.trim(),
+            category: category || 'general',
+            status: 'pending',
+            guestId: guestId,
+            isGuest: true
+        });
+        
+        console.log(`💬 New GUEST chat from ${guestName}: ${message.substring(0, 50)}...`);
+        res.status(201).json({ success: true, chat, message: 'Message sent! Support will respond soon.' });
+    } catch (error) { 
+        console.error('Guest send error:', error);
+        res.status(500).json({ error: error.message }); 
+    }
+});
+
+// ==================== GUEST: GET MESSAGES ====================
+router.get('/guest/messages', async (req, res) => {
+    try {
+        const { guestId } = req.query;
+        
+        if (!guestId) {
+            return res.status(400).json({ error: 'Guest ID is required' });
+        }
+        
+        const messages = await Chat.find({ 
+            guestId: guestId,
+            $or: [
+                { isGuest: true },
+                { user: null }
+            ]
+        }).sort({ createdAt: 1 });
+        
+        res.json({ success: true, messages });
+    } catch (error) { 
+        console.error('Guest messages error:', error);
+        res.status(500).json({ error: error.message }); 
+    }
+});
+
 // ==================== ADMIN/CEO: GET ALL MESSAGES ====================
 router.get('/all', async (req, res) => {
     try {
@@ -46,8 +101,8 @@ router.get('/all', async (req, res) => {
             pending: await Chat.countDocuments({ status: 'pending' }),
             replied: await Chat.countDocuments({ status: 'replied' }),
             closed: await Chat.countDocuments({ status: 'closed' }),
-            ceo_messages: await Chat.countDocuments({ category: 'ceo_message' }),
-            ceo_replies: await Chat.countDocuments({ category: 'ceo_reply' })
+            guest: await Chat.countDocuments({ isGuest: true }),
+            registered: await Chat.countDocuments({ isGuest: { $ne: true }, user: { $ne: null } })
         };
         
         res.json({ success: true, chats, stats });
@@ -86,7 +141,6 @@ router.post('/ceo-send', async (req, res) => {
         const { adminId, subject, message } = req.body;
         const ceoPassword = req.headers['x-ceo-password'];
         
-        // Verify CEO
         if (!ceoPassword || ceoPassword !== process.env.CEO_PASSWORD) {
             return res.status(401).json({ error: 'CEO password required' });
         }
@@ -95,24 +149,20 @@ router.post('/ceo-send', async (req, res) => {
             return res.status(400).json({ error: 'Admin ID, subject, and message are required' });
         }
         
-        // Find admin
         const admin = await Admin.findById(adminId);
         if (!admin) {
             return res.status(404).json({ error: 'Admin not found' });
         }
         
-        // Create CEO message for the admin
         const chat = await Chat.create({
-            user: admin._id,  // The admin is the recipient
+            user: admin._id,
             userName: admin.firstName + ' ' + admin.surname,
             userEmail: admin.email,
             message: message.trim(),
             title: '👑 CEO: ' + subject,
             category: 'ceo_message',
             type: 'ceo_message',
-            status: 'pending',
-            repliedBy: null,
-            repliedByName: 'FrancisTech (CEO)'
+            status: 'pending'
         });
         
         console.log(`👑 CEO message sent to admin ${admin.email}: ${subject}`);
