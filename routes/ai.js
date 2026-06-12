@@ -11,7 +11,7 @@ const User = require('../models/User');
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
 const MISTRAL_API_KEY = process.env.MISTRAL_API_KEY;
 
-// ==================== MISTRAL MODELS CONFIGURATION ====================
+// ==================== MISTRAL MODELS (COMPLETE LIST) ====================
 const MISTRAL_MODELS = {
     // Best for complex reasoning, math, science (250K tokens/min)
     reasoning: "mistral-large-2512",
@@ -25,18 +25,112 @@ const MISTRAL_MODELS = {
     // Vision model for images and PDFs
     vision: "pixtral-large-latest",
     
+    // Embedding model
+    embedding: "mistral-embed-2312",
+    
+    // Moderation models
+    moderation1: "mistral-moderation-2411",
+    moderation2: "mistral-moderation-2603",
+    
+    // Code model
+    code: "codestral-2508",
+    
+    // Development model
+    dev: "devstral-2512",
+    
+    // Research model
+    research: "labs-leanstral-2603",
+    
+    // Magistral models
+    magistralMedium: "magistral-medium-2509",
+    magistralSmall: "magistral-small-2509",
+    
+    // Additional models
+    small1: "mistral-small-2506",
+    small2: "mistral-small-2603",
+    medium1: "mistral-medium-2505",
+    medium2: "mistral-medium-2508",
+    mediumLatest: "mistral-medium-latest",
+    nemo: "open-mistral-nemo",
+    
     // Fallback models
     fallback1: "mistral-small-2603",
-    fallback2: "open-mistral-nemo"
+    fallback2: "open-mistral-nemo",
+    fallback3: "ministral-8b-2512"
 };
 
-// Groq Models (keep for text fallback)
+// ==================== GROQ MODELS (COMPLETE LIST) ====================
 const GROQ_MODELS = {
+    // Llama models (Meta)
+    llama3_70b: "llama-3.3-70b-versatile",
+    llama3_8b: "llama-3.1-8b-instant",
+    llama3_70b_4096: "llama-3.3-70b-specdec",
+    llama_guard: "llama-3.2-11b-vision-preview",
+    llama3_1_405b: "llama-3.1-405b-reasoning",
+    llama3_1_70b: "llama-3.1-70b-versatile",
+    llama3_1_8b: "llama-3.1-8b-instant",
+    llama3_2_1b: "llama-3.2-1b-preview",
+    llama3_2_3b: "llama-3.2-3b-preview",
+    llama3_2_11b: "llama-3.2-11b-vision-preview",
+    llama3_2_90b: "llama-3.2-90b-vision-preview",
+    
+    // Mixtral models (Mistral)
+    mixtral_8x7b: "mixtral-8x7b-32768",
+    mixtral_8x7b_inst: "mixtral-8x7b-instruct-v0.1",
+    mixtral_8x22b: "mixtral-8x22b-32768",
+    mixtral_8x22b_inst: "mixtral-8x22b-instruct-v0.1",
+    mistral_7b: "mistral-sft-7b-32k",
+    
+    // Gemma models (Google)
+    gemma2_9b: "gemma2-9b-it",
+    gemma_7b: "gemma-7b-it",
+    
+    // Qwen models (Alibaba)
+    qwen_2_5_32b: "qwen-2.5-32b",
+    qwen_2_5_14b: "qwen-2.5-14b",
+    qwen_2_5_72b: "qwen-2.5-72b",
+    qwen_2_5_coder_32b: "qwen-2.5-coder-32b",
+    
+    // DeepSeek models
+    deepseek_r1: "deepseek-r1-distill-qwen-32b",
+    deepseek_r1_llama: "deepseek-r1-distill-llama-70b",
+    
+    // Whisper (audio)
+    whisper_large_v3: "whisper-large-v3",
+    whisper_large_v3_turbo: "whisper-large-v3-turbo",
+    
+    // Tool use models
+    tool_use: "llama-3.1-70b-versatile",
+    
+    // Fast models (prioritized)
     primary: "llama-3.3-70b-versatile",
     fast: "llama-3.1-8b-instant",
     longContext: "mixtral-8x7b-32768",
     lightweight: "gemma2-9b-it"
 };
+
+// ==================== MODEL PRIORITY ORDER (For Fallback) ====================
+const TEXT_MODEL_PRIORITY = [
+    // Mistral models (better rate limits)
+    MISTRAL_MODELS.reasoning,      // mistral-large-2512
+    MISTRAL_MODELS.fast,            // ministral-8b-2512
+    MISTRAL_MODELS.ultraFast,       // ministral-3b-2512
+    MISTRAL_MODELS.small1,          // mistral-small-2506
+    MISTRAL_MODELS.small2,          // mistral-small-2603
+    MISTRAL_MODELS.medium1,         // mistral-medium-2505
+    MISTRAL_MODELS.medium2,         // mistral-medium-2508
+    MISTRAL_MODELS.nemo,            // open-mistral-nemo
+    
+    // Groq models (fallback)
+    GROQ_MODELS.llama3_70b,         // llama-3.3-70b-versatile
+    GROQ_MODELS.mixtral_8x7b,       // mixtral-8x7b-32768
+    GROQ_MODELS.llama3_8b,          // llama-3.1-8b-instant
+    GROQ_MODELS.qwen_2_5_32b,       // qwen-2.5-32b
+    GROQ_MODELS.deepseek_r1,        // deepseek-r1-distill-qwen-32b
+    GROQ_MODELS.gemma2_9b,          // gemma2-9b-it
+    GROQ_MODELS.llama3_2_3b,        // llama-3.2-3b-preview
+    GROQ_MODELS.llama3_2_1b         // llama-3.2-1b-preview
+];
 
 // ==================== PLATFORM KNOWLEDGE CONTEXT ====================
 const PLATFORM_CONTEXT = `You are an AI Study Tutor for OAU Exam CBT Practice, a comprehensive exam preparation platform for Obafemi Awolowo University (OAU) students.
@@ -50,7 +144,7 @@ KEY PAGES:
 - /app - Main Dashboard with stats, progress tracking, and leaderboard
 - /exam - Exam Mode (timed, no hints, anti-cheat protection)
 - /test - Test Mode (timed, hints available for each question)
-- /ai - AI Tutor (this page - powered by Mistral AI)
+- /ai - AI Tutor (this page - powered by Mistral AI + Groq)
 - /payment - Premium Upgrade page
 - /leaderboard - Student rankings
 - /profile - User profile & settings
@@ -122,8 +216,8 @@ function getUserHistory(userId) {
     return chatHistory[userId];
 }
 
-// ==================== MISTRAL API CALL (TEXT) ====================
-function callMistralTextAPI(messages, apiKey, model) {
+// ==================== MISTRAL API CALL ====================
+function callMistralAPI(messages, apiKey, model) {
     return new Promise((resolve, reject) => {
         const data = JSON.stringify({
             model: model,
@@ -151,7 +245,6 @@ function callMistralTextAPI(messages, apiKey, model) {
                 try {
                     const jsonResponse = JSON.parse(responseData);
                     if (jsonResponse.error) {
-                        console.error('Mistral API Error:', jsonResponse.error);
                         reject(new Error(jsonResponse.error.message || 'Mistral API error'));
                     } else {
                         resolve(jsonResponse.choices[0].message.content);
@@ -168,7 +261,51 @@ function callMistralTextAPI(messages, apiKey, model) {
     });
 }
 
-// ==================== MISTRAL PIXTRAL VISION API CALL ====================
+// ==================== GROQ API CALL ====================
+function callGroqAPI(messages, apiKey, model) {
+    return new Promise((resolve, reject) => {
+        const data = JSON.stringify({
+            messages: messages,
+            model: model,
+            temperature: 0.7,
+            max_tokens: 4096,
+            top_p: 0.95
+        });
+
+        const options = {
+            hostname: 'api.groq.com',
+            path: '/openai/v1/chat/completions',
+            method: 'POST',
+            headers: {
+                'Authorization': `Bearer ${apiKey}`,
+                'Content-Type': 'application/json',
+                'Content-Length': Buffer.byteLength(data)
+            }
+        };
+
+        const req = https.request(options, (res) => {
+            let responseData = '';
+            res.on('data', (chunk) => { responseData += chunk; });
+            res.on('end', () => {
+                try {
+                    const jsonResponse = JSON.parse(responseData);
+                    if (jsonResponse.error) {
+                        reject(new Error(jsonResponse.error.message));
+                    } else {
+                        resolve(jsonResponse.choices[0].message.content);
+                    }
+                } catch (e) {
+                    reject(e);
+                }
+            });
+        });
+        req.on('error', reject);
+        req.write(data);
+        req.end();
+    });
+}
+
+// ==================== MISTRAL VISION API CALL ====================
 function callMistralVisionAPI(imageBase64, mimeType, userQuestion, apiKey) {
     return new Promise((resolve, reject) => {
         let mediaType = mimeType;
@@ -238,89 +375,75 @@ function callMistralVisionAPI(imageBase64, mimeType, userQuestion, apiKey) {
     });
 }
 
-// ==================== MISTRAL WITH FALLBACK (TEXT) ====================
-async function callMistralWithFallback(messages, apiKey, preferredModel = MISTRAL_MODELS.reasoning) {
-    const modelsToTry = [
-        preferredModel,
-        MISTRAL_MODELS.fast,
-        MISTRAL_MODELS.ultraFast,
-        MISTRAL_MODELS.fallback1,
-        MISTRAL_MODELS.fallback2
-    ];
+// ==================== UNIVERSAL FALLBACK CHAIN (Mistral → Groq → More Groq) ====================
+async function callWithFallback(messages, thinkMode = false, preferredProvider = 'mistral') {
+    let systemPrompt = PLATFORM_CONTEXT;
+    
+    if (thinkMode) {
+        systemPrompt += `\n\nDEEP REASONING MODE: Provide EXTREMELY detailed step-by-step reasoning. Break down every step, explain your thought process, and be as thorough as possible. Think out loud.`;
+    }
+    
+    const fullMessages = [{ role: 'system', content: systemPrompt }, ...messages.slice(-12)];
     const errors = [];
     
-    for (const model of modelsToTry) {
-        try {
-            console.log(`🔄 Trying Mistral model: ${model}...`);
-            const response = await callMistralTextAPI(messages, apiKey, model);
-            console.log(`✅ Success with Mistral: ${model}`);
-            return { response, modelUsed: model, provider: 'Mistral' };
-        } catch (error) {
-            console.log(`❌ ${model} failed: ${error.message}`);
-            errors.push({ model, error: error.message });
+    // Try Mistral models first (better rate limits)
+    if (MISTRAL_API_KEY && preferredProvider !== 'groq') {
+        const mistralModelsToTry = [
+            MISTRAL_MODELS.reasoning,
+            MISTRAL_MODELS.fast,
+            MISTRAL_MODELS.ultraFast,
+            MISTRAL_MODELS.small1,
+            MISTRAL_MODELS.small2,
+            MISTRAL_MODELS.medium1,
+            MISTRAL_MODELS.nemo
+        ];
+        
+        for (const model of mistralModelsToTry) {
+            try {
+                console.log(`🔄 Trying Mistral: ${model}...`);
+                const response = await callMistralAPI(fullMessages, MISTRAL_API_KEY, model);
+                console.log(`✅ Success with Mistral: ${model}`);
+                return { response, modelUsed: model, provider: 'Mistral' };
+            } catch (error) {
+                console.log(`❌ Mistral ${model} failed: ${error.message}`);
+                errors.push({ provider: 'Mistral', model, error: error.message });
+            }
         }
     }
     
-    // If all Mistral models fail, try Groq as ultimate fallback
+    // Try Groq models as fallback
     if (GROQ_API_KEY) {
-        console.log('🔄 Falling back to Groq...');
-        try {
-            const groqMessages = [{ role: 'system', content: PLATFORM_CONTEXT }, ...messages.slice(-10)];
-            const response = await callGroqAPI(groqMessages, GROQ_API_KEY, GROQ_MODELS.primary);
-            return { response, modelUsed: 'groq-fallback', provider: 'Groq' };
-        } catch (groqError) {
-            errors.push({ model: 'groq-fallback', error: groqError.message });
+        const groqModelsToTry = [
+            GROQ_MODELS.llama3_70b,
+            GROQ_MODELS.mixtral_8x7b,
+            GROQ_MODELS.qwen_2_5_72b,
+            GROQ_MODELS.llama3_8b,
+            GROQ_MODELS.deepseek_r1,
+            GROQ_MODELS.qwen_2_5_32b,
+            GROQ_MODELS.gemma2_9b,
+            GROQ_MODELS.mixtral_8x22b,
+            GROQ_MODELS.llama3_2_11b,
+            GROQ_MODELS.llama3_2_3b,
+            GROQ_MODELS.llama3_2_1b
+        ];
+        
+        for (const model of groqModelsToTry) {
+            try {
+                console.log(`🔄 Trying Groq: ${model}...`);
+                const response = await callGroqAPI(fullMessages, GROQ_API_KEY, model);
+                console.log(`✅ Success with Groq: ${model}`);
+                return { response, modelUsed: model, provider: 'Groq' };
+            } catch (error) {
+                console.log(`❌ Groq ${model} failed: ${error.message}`);
+                errors.push({ provider: 'Groq', model, error: error.message });
+            }
         }
     }
     
     throw new Error(`All models failed: ${JSON.stringify(errors)}`);
 }
 
-// ==================== GROQ API CALL (FALLBACK) ====================
-function callGroqAPI(messages, apiKey, model) {
-    return new Promise((resolve, reject) => {
-        const data = JSON.stringify({
-            messages: messages,
-            model: model,
-            temperature: 0.7,
-            max_tokens: 4096,
-            top_p: 0.95
-        });
-
-        const options = {
-            hostname: 'api.groq.com',
-            path: '/openai/v1/chat/completions',
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${apiKey}`,
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(data)
-            }
-        };
-
-        const req = https.request(options, (res) => {
-            let responseData = '';
-            res.on('data', (chunk) => { responseData += chunk; });
-            res.on('end', () => {
-                try {
-                    const jsonResponse = JSON.parse(responseData);
-                    if (jsonResponse.error) {
-                        reject(new Error(jsonResponse.error.message));
-                    } else {
-                        resolve(jsonResponse.choices[0].message.content);
-                    }
-                } catch (e) {
-                    reject(e);
-                }
-            });
-        });
-        req.on('error', reject);
-        req.write(data);
-        req.end();
-    });
-}
-
-// ==================== TEXT CHAT ENDPOINT (Using Mistral) ====================
+// ==================== TEXT CHAT ENDPOINT ====================
 router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, modelPreference } = req.body;
@@ -330,7 +453,7 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
         }
 
         if (!MISTRAL_API_KEY && !GROQ_API_KEY) {
-            return res.status(500).json({ error: 'AI service not configured.' });
+            return res.status(500).json({ error: 'AI service not configured. Please check API keys.' });
         }
 
         const convId = conversationId || req.user._id.toString();
@@ -338,37 +461,11 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
 
         history.push({ role: 'user', content: message });
 
-        let selectedModel = MISTRAL_MODELS.reasoning;
-        if (modelPreference === 'fast') selectedModel = MISTRAL_MODELS.fast;
-        else if (modelPreference === 'ultra') selectedModel = MISTRAL_MODELS.ultraFast;
+        const messages = history.slice(-12); // Last 12 messages for context
 
-        let systemPrompt = PLATFORM_CONTEXT;
+        console.log(`🤖 Chat request - ThinkMode: ${thinkMode}, Preferred: ${modelPreference || 'auto'}`);
 
-        if (thinkMode) {
-            systemPrompt += `\n\nDEEP REASONING MODE: Provide EXTREMELY detailed step-by-step reasoning. Break down every step, explain your thought process, and be as thorough as possible. Think out loud.`;
-        }
-
-        const messages = [{ role: 'system', content: systemPrompt }];
-        const recentHistory = history.slice(-10);
-        messages.push(...recentHistory);
-
-        console.log(`🤖 Chat request - Preferred model: ${selectedModel}, ThinkMode: ${thinkMode}`);
-
-        let response, modelUsed, provider;
-        
-        if (MISTRAL_API_KEY) {
-            const result = await callMistralWithFallback(messages, MISTRAL_API_KEY, selectedModel);
-            response = result.response;
-            modelUsed = result.modelUsed;
-            provider = result.provider;
-        } else if (GROQ_API_KEY) {
-            const groqMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory];
-            response = await callGroqAPI(groqMessages, GROQ_API_KEY, GROQ_MODELS.primary);
-            modelUsed = GROQ_MODELS.primary;
-            provider = 'Groq';
-        } else {
-            throw new Error('No AI provider configured');
-        }
+        const { response, modelUsed, provider } = await callWithFallback(messages, thinkMode, modelPreference);
 
         history.push({ role: 'assistant', content: response });
 
@@ -545,13 +642,20 @@ router.delete('/conversation/:id', protect, (req, res) => {
 router.get('/models', protect, (req, res) => {
     res.json({ 
         success: true, 
-        mistralModels: MISTRAL_MODELS,
-        groqModels: GROQ_MODELS,
-        defaultTextModel: MISTRAL_MODELS.reasoning,
+        mistralModels: Object.keys(MISTRAL_MODELS).reduce((acc, key) => {
+            acc[key] = MISTRAL_MODELS[key];
+            return acc;
+        }, {}),
+        groqModels: Object.keys(GROQ_MODELS).reduce((acc, key) => {
+            acc[key] = GROQ_MODELS[key];
+            return acc;
+        }, {}),
+        priorityOrder: TEXT_MODEL_PRIORITY,
         defaultVisionModel: MISTRAL_MODELS.vision,
         providers: {
-            primary: 'Mistral AI',
-            fallback: 'Groq'
+            primary: 'Mistral AI (fallback to Groq)',
+            mistralConfigured: !!MISTRAL_API_KEY,
+            groqConfigured: !!GROQ_API_KEY
         }
     });
 });
@@ -559,12 +663,12 @@ router.get('/models', protect, (req, res) => {
 router.get('/health', async (req, res) => {
     res.json({ 
         status: 'ready', 
-        provider: 'FrancisTech AI (Mistral + Groq Fallback)',
+        provider: 'FrancisTech AI (Mistral + Groq Multi-Model)',
         mistralConfigured: !!MISTRAL_API_KEY,
         groqConfigured: !!GROQ_API_KEY,
-        mistralModels: MISTRAL_MODELS,
-        groqModels: GROQ_MODELS,
-        features: ['Text Chat', 'Image Analysis', 'PDF Analysis', 'Math with LaTeX', 'Code Formatting']
+        mistralModelsCount: Object.keys(MISTRAL_MODELS).length,
+        groqModelsCount: Object.keys(GROQ_MODELS).length,
+        features: ['Text Chat', 'Image Analysis', 'PDF Analysis', 'Math with LaTeX', 'Code Formatting', 'Auto Fallback']
     });
 });
 
