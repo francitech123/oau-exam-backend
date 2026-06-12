@@ -1,12 +1,24 @@
-// Clear Mongoose model cache to force schema reload
-delete mongoose.connection.models['User'];
-delete mongoose.models['User'];
+// ==================== FIRST: Import all dependencies ====================
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 require('dotenv').config();
+
+// ==================== NOW we can use mongoose (after import) ====================
+// Clear Mongoose model cache to force schema reload (optional - only if needed)
+try {
+    if (mongoose.connection && mongoose.connection.models) {
+        delete mongoose.connection.models['User'];
+    }
+    if (mongoose.models) {
+        delete mongoose.models['User'];
+    }
+    console.log('✅ Model cache cleared');
+} catch (err) {
+    console.log('Cache clear skipped:', err.message);
+}
 
 // Import all routes
 const authRoutes = require('./routes/auth');
@@ -138,7 +150,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal Server Error', message: err.message });
 });
 
-// ==================== DATABASE CONNECTION & MIGRATION ====================
+// ==================== DATABASE CONNECTION WITH MIGRATION ====================
 const connectDB = async () => {
     try {
         if (!process.env.MONGODB_URI) {
@@ -149,51 +161,58 @@ const connectDB = async () => {
             maxPoolSize: 10,
             serverSelectionTimeoutMS: 5000,
             socketTimeoutMS: 45000,
-            family: 4 // Use IPv4, skip trying IPv6
+            family: 4
         });
         console.log('✅ MongoDB connected successfully');
         
-        // ==================== ONE-TIME SCHEMA MIGRATION ====================
-        const db = mongoose.connection.db;
-        if (!db) {
-            console.error('❌ Database connection not available for migration');
-            return;
-        }
-        
-        const usersCollection = db.collection('users');
-        
-        // Add missing fields to documents that don't have them
-        const result = await usersCollection.updateMany(
-            { verificationCode: { $exists: false } },
-            { 
-                $set: { 
-                    verificationCode: '', 
-                    verificationCodeExpiry: null, 
-                    pendingSessionToken: '' 
-                } 
+        // ==================== AUTO-MIGRATION (Safe & Idempotent) ====================
+        try {
+            const db = mongoose.connection.db;
+            if (!db) {
+                console.log('⚠️ No database connection for migration');
+                return;
             }
-        );
-        
-        if (result.modifiedCount > 0) {
-            console.log(`✅ Migrated ${result.modifiedCount} users with verification fields`);
-        }
-        
-        // Also clear all sessions so everyone can login directly
-        const clearResult = await usersCollection.updateMany(
-            { sessionToken: { $ne: '' } },
-            { 
-                $set: { 
-                    sessionToken: '', 
-                    sessionExpiry: null,
-                    verificationCode: '',
-                    verificationCodeExpiry: null,
-                    pendingSessionToken: ''
-                } 
+            
+            const usersCollection = db.collection('users');
+            
+            // 1. Add missing verification fields to ALL users
+            const addResult = await usersCollection.updateMany(
+                { verificationCode: { $exists: false } },
+                { 
+                    $set: { 
+                        verificationCode: '', 
+                        verificationCodeExpiry: null, 
+                        pendingSessionToken: '' 
+                    } 
+                }
+            );
+            
+            if (addResult.modifiedCount > 0) {
+                console.log(`✅ Added verification fields to ${addResult.modifiedCount} users`);
+            } else {
+                console.log('✅ All users already have verification fields');
             }
-        );
-        
-        if (clearResult.modifiedCount > 0) {
-            console.log(`✅ Cleared ${clearResult.modifiedCount} active sessions`);
+            
+            // 2. Clear all existing sessions so users can login directly
+            const clearResult = await usersCollection.updateMany(
+                { sessionToken: { $ne: '' } },
+                { 
+                    $set: { 
+                        sessionToken: '', 
+                        sessionExpiry: null,
+                        verificationCode: '',
+                        verificationCodeExpiry: null,
+                        pendingSessionToken: ''
+                    } 
+                }
+            );
+            
+            if (clearResult.modifiedCount > 0) {
+                console.log(`✅ Cleared ${clearResult.modifiedCount} active sessions`);
+            }
+            
+        } catch (migrationError) {
+            console.log('⚠️ Migration note:', migrationError.message);
         }
         // ==================== END MIGRATION ====================
         
@@ -212,7 +231,7 @@ const connectDB = async () => {
     }
 };
 
-// ==================== START ====================
+// ==================== START SERVER ====================
 const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
@@ -230,7 +249,7 @@ const startServer = async () => {
 
 startServer();
 
-// ==================== SHUTDOWN ====================
+// ==================== GRACEFUL SHUTDOWN ====================
 const gracefulShutdown = async (signal) => {
     console.log(`\n⚠️ Received ${signal}, closing gracefully...`);
     
