@@ -9,7 +9,7 @@ const User = require('../models/User');
 
 // API Keys
 const GROQ_API_KEY = process.env.GROQ_API_KEY;
-const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+const MISTRAL_API_KEY = process.env.MISTRAL_API_KEY;  // NEW: Mistral API key
 
 // Models
 const MODELS = {
@@ -18,6 +18,9 @@ const MODELS = {
     longContext: "mixtral-8x7b-32768",
     lightweight: "gemma2-9b-it"
 };
+
+// Mistral Vision Model
+const MISTRAL_VISION_MODEL = "pixtral-large-latest";
 
 // ==================== PLATFORM KNOWLEDGE CONTEXT ====================
 const PLATFORM_CONTEXT = `You are an AI Study Tutor for OAU Exam CBT Practice, a comprehensive exam preparation platform for Obafemi Awolowo University (OAU) students.
@@ -31,7 +34,7 @@ KEY PAGES:
 - /app - Main Dashboard with stats, progress tracking, and leaderboard
 - /exam - Exam Mode (timed, no hints, anti-cheat protection)
 - /test - Test Mode (timed, hints available for each question)
-- /chat - AI Tutor (this page - powered by FrancisTech & Gemini Vision)
+- /chat - AI Tutor (this page - powered by FrancisTech)
 - /payment - Premium Upgrade page
 - /leaderboard - Student rankings
 - /profile - User profile & settings
@@ -47,7 +50,7 @@ CHM 102, MTH 102, GET 102, GST 111, GST 112, ACC 102, AGR 102, ENG 102, EDU 102,
 PREMIUM FEATURES:
 - All 72+ courses across 15 faculties
 - 45,000+ question bank
-- AI Tutor with file analysis (Gemini Vision)
+- AI Tutor with file analysis (Mistral Pixtral Vision)
 - Performance analytics
 - Leaderboard rankings
 - Study streak tracking
@@ -57,10 +60,6 @@ Agriculture, Arts, Law, Science, Social Sciences, Education, Pharmacy, Technolog
 Administration, Environmental Design and Management, Basic Medical Sciences, 
 Clinical Sciences, Dentistry, Computing, General Studies
 
-CONTACT:
-Email: francistech123@gmail.com
-Developer: FrancisTech
-
 FORMATTING RULES:
 - For math: Use LaTeX with $$ for display math or $ for inline math
 - Use \\frac{}{} for fractions, \\sqrt{} for square roots
@@ -68,8 +67,7 @@ FORMATTING RULES:
 - Keep responses helpful, encouraging, and student-friendly
 - Show step-by-step solutions for problems
 - When analyzing images/PDFs, extract all text and explain clearly
-- If asked about the platform, provide accurate information from the context above
-- Never mention Groq or any underlying AI provider - say "Powered by FrancisTech" if asked`;
+- If asked about the platform, provide accurate information from the context above`;
 
 // ==================== PREMIUM CHECK MIDDLEWARE ====================
 async function checkPremiumAccess(req, res, next) {
@@ -81,7 +79,6 @@ async function checkPremiumAccess(req, res, next) {
             return res.status(404).json({ error: 'User not found' });
         }
 
-        // Check premium from all sources
         const isPremiumActive = 
             user.isAdmin ||
             (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry)) ||
@@ -159,30 +156,49 @@ function callGroqAPI(messages, apiKey, model) {
     });
 }
 
-// ==================== GEMINI VISION API CALL ====================
-async function analyzeWithGeminiVision(imageBase64, mimeType, question) {
+// ==================== MISTRAL PIXTRAL VISION API CALL ====================
+async function callMistralVision(imageBase64, mimeType, userQuestion) {
     return new Promise((resolve, reject) => {
-        const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this file carefully. ${question || 'What is in this file? If it contains a question or problem, solve it step-by-step. If it contains math, use LaTeX formatting. If it contains text, extract and explain it. If it contains a diagram, describe and explain it clearly.'}`;
+        // Determine the correct MIME type for Mistral
+        let mediaType = mimeType;
+        if (mimeType === 'application/pdf') {
+            // Mistral supports PDFs directly
+            mediaType = 'application/pdf';
+        } else if (mimeType.startsWith('image/')) {
+            mediaType = mimeType;
+        } else {
+            mediaType = 'image/jpeg'; // fallback
+        }
+        
+        const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this file carefully. ${userQuestion || 'What is in this file? If it contains a question or problem, solve it step-by-step. If it contains math, use LaTeX formatting. If it contains text, extract and explain it. If it contains a diagram, describe and explain it clearly.'}`;
         
         const data = JSON.stringify({
-            contents: [{
-                parts: [
-                    { text: prompt },
-                    { inlineData: { mimeType: mimeType, data: imageBase64 } }
-                ]
-            }],
-            generationConfig: {
-                temperature: 0.4,
-                maxOutputTokens: 4096,
-                topP: 0.95
-            }
+            model: MISTRAL_VISION_MODEL,
+            messages: [
+                {
+                    role: "user",
+                    content: [
+                        {
+                            type: "text",
+                            text: prompt
+                        },
+                        {
+                            type: "image_url",
+                            image_url: `data:${mediaType};base64,${imageBase64}`
+                        }
+                    ]
+                }
+            ],
+            temperature: 0.4,
+            max_tokens: 4096
         });
 
         const options = {
-            hostname: 'generativelanguage.googleapis.com',
-            path: `/v1beta/models/gemini-1.5-flash:generateContent?key=${GEMINI_API_KEY}`,
+            hostname: 'api.mistral.ai',
+            path: '/v1/chat/completions',
             method: 'POST',
             headers: {
+                'Authorization': `Bearer ${MISTRAL_API_KEY}`,
                 'Content-Type': 'application/json',
                 'Content-Length': Buffer.byteLength(data)
             }
@@ -195,9 +211,10 @@ async function analyzeWithGeminiVision(imageBase64, mimeType, question) {
                 try {
                     const jsonResponse = JSON.parse(responseData);
                     if (jsonResponse.error) {
-                        reject(new Error(jsonResponse.error.message));
+                        console.error('Mistral API Error:', jsonResponse.error);
+                        reject(new Error(jsonResponse.error.message || 'Mistral API error'));
                     } else {
-                        const text = jsonResponse.candidates?.[0]?.content?.parts?.[0]?.text || 'Could not analyze this file.';
+                        const text = jsonResponse.choices?.[0]?.message?.content || 'Could not analyze this file.';
                         resolve(text);
                     }
                 } catch (e) {
@@ -205,22 +222,27 @@ async function analyzeWithGeminiVision(imageBase64, mimeType, question) {
                 }
             });
         });
-        req.on('error', reject);
+        
+        req.on('error', (error) => {
+            console.error('Mistral Request Error:', error);
+            reject(error);
+        });
+        
         req.write(data);
         req.end();
     });
 }
 
-// ==================== FALLBACK ACROSS MODELS ====================
+// ==================== FALLBACK ACROSS GROQ MODELS ====================
 async function callGroqWithFallback(messages, apiKey, preferredModel = MODELS.primary) {
     const modelsToTry = [preferredModel, MODELS.fast, MODELS.longContext, MODELS.lightweight];
     const errors = [];
     
     for (const model of modelsToTry) {
         try {
-            console.log(`🔄 Trying model: ${model}...`);
+            console.log(`🔄 Trying Groq model: ${model}...`);
             const response = await callGroqAPI(messages, apiKey, model);
-            console.log(`✅ Success with: ${model}`);
+            console.log(`✅ Success with Groq: ${model}`);
             return { response, modelUsed: model };
         } catch (error) {
             console.log(`❌ ${model} failed: ${error.message}`);
@@ -244,7 +266,7 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
             return res.status(500).json({ error: 'AI service not configured. Please set GROQ_API_KEY.' });
         }
 
-        const convId = conversationId || 'default';
+        const convId = conversationId || req.user._id.toString();
         const history = getUserHistory(convId);
 
         history.push({ role: 'user', content: message });
@@ -264,7 +286,7 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
         const recentHistory = history.slice(-10);
         messages.push(...recentHistory);
 
-        console.log(`🤖 Chat request - Model: ${selectedModel}, ThinkMode: ${thinkMode}`);
+        console.log(`🤖 Groq Chat request - Model: ${selectedModel}, ThinkMode: ${thinkMode}`);
 
         const { response: aiResponse, modelUsed } = await callGroqWithFallback(messages, GROQ_API_KEY, selectedModel);
 
@@ -274,7 +296,8 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
             success: true, 
             response: aiResponse, 
             conversationId: convId,
-            modelUsed: modelUsed
+            modelUsed: modelUsed,
+            provider: 'Groq'
         });
 
     } catch (error) {
@@ -283,40 +306,38 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
     }
 });
 
-// ==================== CHAT WITH VISION (Text + File Analysis) ====================
-router.post('/chat-with-vision', protect, checkPremiumAccess, upload.single('file'), async (req, res) => {
+// ==================== CHAT WITH VISION (Mistral Pixtral) ====================
+router.post('/chat-with-vision', protect, checkPremiumAccess, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, fileData, fileType } = req.body;
         
-        // Handle both file upload and base64 data
-        let imageBase64, mimeType;
-        
-        if (req.file) {
-            // File uploaded via multer
-            imageBase64 = req.file.buffer.toString('base64');
-            mimeType = req.file.mimetype;
-        } else if (fileData) {
-            // Base64 data from frontend
-            imageBase64 = fileData.replace(/^data:.*?;base64,/, '');
-            mimeType = fileType === 'pdf' ? 'application/pdf' : 'image/jpeg';
-        } else {
+        if (!fileData) {
             return res.status(400).json({ error: 'No file provided for analysis' });
         }
 
-        if (!GEMINI_API_KEY) {
-            return res.status(500).json({ error: 'Vision analysis not configured. Please set GEMINI_API_KEY.' });
+        if (!MISTRAL_API_KEY) {
+            console.error('MISTRAL_API_KEY not configured');
+            return res.status(500).json({ error: 'Vision analysis not configured. Please contact support.' });
         }
 
-        const convId = conversationId || 'default';
+        const convId = conversationId || req.user._id.toString();
         const history = getUserHistory(convId);
 
         const userMessage = message || 'Analyze this file';
-        history.push({ role: 'user', content: `[File uploaded: ${fileType || mimeType}] ${userMessage}` });
+        history.push({ role: 'user', content: `[File uploaded: ${fileType || 'image'}] ${userMessage}` });
 
-        console.log(`👁️ Vision analysis request - Type: ${fileType || mimeType}`);
+        // Clean base64 data (remove data:image/...;base64, prefix if present)
+        let cleanBase64 = fileData;
+        if (fileData.includes(',')) {
+            cleanBase64 = fileData.split(',')[1];
+        }
+        
+        const mimeType = fileType === 'pdf' ? 'application/pdf' : 'image/jpeg';
 
-        // Analyze with Gemini Vision
-        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, userMessage);
+        console.log(`🖼️ Mistral Vision request - Type: ${fileType || mimeType}`);
+
+        // Analyze with Mistral Pixtral Vision
+        const analysis = await callMistralVision(cleanBase64, mimeType, userMessage);
 
         history.push({ role: 'assistant', content: analysis });
 
@@ -325,58 +346,40 @@ router.post('/chat-with-vision', protect, checkPremiumAccess, upload.single('fil
             response: analysis,
             analysis: analysis,
             conversationId: convId,
-            modelUsed: 'Gemini 1.5 Flash (Vision)'
+            modelUsed: MISTRAL_VISION_MODEL,
+            provider: 'Mistral Pixtral'
         });
 
     } catch (error) {
-        console.error('Vision chat error:', error.message);
+        console.error('Mistral Vision error:', error.message);
         res.status(500).json({ error: 'Failed to analyze file: ' + error.message });
     }
 });
 
-// ==================== IMAGE UPLOAD ENDPOINT (Legacy - redirects to vision) ====================
+// ==================== LEGACY IMAGE UPLOAD (redirects to vision) ====================
 router.post('/upload-image', protect, checkPremiumAccess, upload.single('image'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
 
-        if (!GEMINI_API_KEY) {
-            return res.status(500).json({ error: 'Vision analysis not configured. Please set GEMINI_API_KEY.' });
+        if (!MISTRAL_API_KEY) {
+            return res.status(500).json({ error: 'Vision analysis not configured.' });
         }
 
         const caption = req.body.caption || '';
         const imageBase64 = req.file.buffer.toString('base64');
         const mimeType = req.file.mimetype;
 
-        console.log(`📷 Image analysis - Type: ${mimeType}`);
+        console.log(`📷 Mistral Image analysis - Type: ${mimeType}`);
 
-        // Analyze with Gemini Vision
-        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, caption);
-
-        // Enhance with Groq if available
-        if (GROQ_API_KEY) {
-            try {
-                const groqMessages = [
-                    { role: 'system', content: PLATFORM_CONTEXT },
-                    { role: 'user', content: `Image analysis: ${analysis}\n\nStudent's question: ${caption || 'Explain this image'}\n\nProvide a helpful, educational response.` }
-                ];
-                
-                const groqResponse = await callGroqAPI(groqMessages, GROQ_API_KEY, MODELS.primary);
-                
-                return res.json({ 
-                    success: true, 
-                    response: groqResponse,
-                    analysis: analysis
-                });
-            } catch (groqError) {
-                console.log('Groq enhancement failed, returning raw analysis');
-            }
-        }
+        const analysis = await callMistralVision(imageBase64, mimeType, caption);
 
         res.json({ 
             success: true, 
-            response: analysis
+            response: analysis,
+            analysis: analysis,
+            modelUsed: MISTRAL_VISION_MODEL
         });
 
     } catch (error) {
@@ -394,22 +397,27 @@ router.post('/analyze-file', protect, checkPremiumAccess, async (req, res) => {
             return res.status(400).json({ error: 'No file data provided' });
         }
 
-        if (!GEMINI_API_KEY) {
+        if (!MISTRAL_API_KEY) {
             return res.status(500).json({ error: 'Vision analysis not configured.' });
         }
 
-        const imageBase64 = fileData.replace(/^data:.*?;base64,/, '');
+        let cleanBase64 = fileData;
+        if (fileData.includes(',')) {
+            cleanBase64 = fileData.split(',')[1];
+        }
+        
         const mimeType = fileType === 'pdf' ? 'application/pdf' : 'image/jpeg';
 
-        console.log(`📄 File analysis - Type: ${fileType}`);
+        console.log(`📄 Mistral File analysis - Type: ${fileType}`);
 
-        const analysis = await analyzeWithGeminiVision(imageBase64, mimeType, caption || 'Analyze this file');
+        const analysis = await callMistralVision(cleanBase64, mimeType, caption || 'Analyze this file');
 
         res.json({ 
             success: true, 
             analysis: analysis,
             response: analysis,
-            modelUsed: 'Gemini 1.5 Flash (Vision)'
+            modelUsed: MISTRAL_VISION_MODEL,
+            provider: 'Mistral Pixtral'
         });
 
     } catch (error) {
@@ -420,22 +428,28 @@ router.post('/analyze-file', protect, checkPremiumAccess, async (req, res) => {
 
 // ==================== CONVERSATION MANAGEMENT ====================
 router.post('/new-conversation', protect, checkPremiumAccess, (req, res) => {
-    const convId = 'conv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+    const userId = req.user._id.toString();
+    const convId = userId + '_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
     chatHistory[convId] = [];
     res.json({ success: true, conversationId: convId });
 });
 
 router.get('/conversations', protect, (req, res) => {
-    const conversations = Object.keys(chatHistory).map(id => {
-        const msgs = chatHistory[id];
-        const firstMsg = msgs.length > 0 ? msgs[0].content.substring(0, 50) : 'Empty conversation';
-        return { 
-            id, 
-            title: firstMsg, 
-            messageCount: msgs.length, 
-            createdAt: parseInt(id.split('_')[1]) || Date.now() 
-        };
-    }).sort((a, b) => b.createdAt - a.createdAt);
+    const userId = req.user._id.toString();
+    const conversations = Object.keys(chatHistory)
+        .filter(id => id.startsWith(userId))
+        .map(id => {
+            const msgs = chatHistory[id];
+            const firstMsg = msgs.length > 0 ? msgs[0].content.substring(0, 50) : 'Empty conversation';
+            return { 
+                id, 
+                title: firstMsg, 
+                messageCount: msgs.length, 
+                createdAt: parseInt(id.split('_')[1]) || Date.now() 
+            };
+        })
+        .sort((a, b) => b.createdAt - a.createdAt);
+    
     res.json({ success: true, conversations });
 });
 
@@ -453,18 +467,24 @@ router.delete('/conversation/:id', protect, (req, res) => {
 router.get('/models', protect, (req, res) => {
     res.json({ 
         success: true, 
-        models: MODELS,
-        defaultModel: MODELS.primary
+        textModels: MODELS,
+        visionModel: MISTRAL_VISION_MODEL,
+        defaultTextModel: MODELS.primary,
+        providers: {
+            text: 'Groq',
+            vision: 'Mistral Pixtral'
+        }
     });
 });
 
 router.get('/health', async (req, res) => {
     res.json({ 
         status: 'ready', 
-        provider: 'FrancisTech AI (Groq + Gemini Vision)',
+        provider: 'FrancisTech AI (Groq + Mistral Pixtral Vision)',
         groqConfigured: !!GROQ_API_KEY,
-        geminiConfigured: !!GEMINI_API_KEY,
-        models: MODELS,
+        mistralConfigured: !!MISTRAL_API_KEY,
+        textModels: MODELS,
+        visionModel: MISTRAL_VISION_MODEL,
         features: ['Text Chat', 'Image Analysis', 'PDF Analysis', 'Math with LaTeX', 'Code Formatting']
     });
 });
