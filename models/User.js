@@ -20,11 +20,16 @@ const userSchema = new mongoose.Schema({
     premiumPlan: { type: String, default: '' },
     premiumActivatedAt: { type: Date },
     
-    // ==================== SESSION MANAGEMENT ====================
-    sessionToken: { type: String, default: '' },
-    sessionExpiry: { type: Date, default: null },
-    lastActive: { type: Date, default: null },
-    lastLogin: { type: Date, default: null },
+   // ==================== SESSION MANAGEMENT ====================
+sessionToken: { type: String, default: '' },
+sessionExpiry: { type: Date, default: null },
+lastActive: { type: Date, default: null },
+lastLogin: { type: Date, default: null },
+
+// ==================== ADD THESE THREE FIELDS ====================
+verificationCode: { type: String, default: '' },
+verificationCodeExpiry: { type: Date, default: null },
+pendingSessionToken: { type: String, default: '' },
 
     // ==================== STATS ====================
     examsTaken: { type: Number, default: 0 },
