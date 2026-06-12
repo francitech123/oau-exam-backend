@@ -138,7 +138,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal Server Error', message: err.message });
 });
 
-// ==================== DATABASE ====================
+// ==================== DATABASE CONNECTION & MIGRATION ====================
 const connectDB = async () => {
     try {
         if (!process.env.MONGODB_URI) {
@@ -153,31 +153,13 @@ const connectDB = async () => {
         });
         console.log('✅ MongoDB connected successfully');
         
-        mongoose.connection.on('error', (err) => {
-            console.error('❌ MongoDB connection error:', err.message);
-        });
-        
-        mongoose.connection.on('disconnected', () => {
-            console.log('⚠️ MongoDB disconnected');
-        });
-        
-    } catch (error) {
-        console.error('❌ MongoDB connection failed:', error.message);
-        console.log('Retrying in 5 seconds...');
-        setTimeout(connectDB, 5000);
-    }
-};
-const connectDB = async () => {
-    try {
-        await mongoose.connect(process.env.MONGODB_URI, {
-            maxPoolSize: 10,
-            serverSelectionTimeoutMS: 5000,
-            socketTimeoutMS: 45000
-        });
-        console.log('✅ MongoDB connected');
-        
         // ==================== ONE-TIME SCHEMA MIGRATION ====================
-    
+        const db = mongoose.connection.db;
+        if (!db) {
+            console.error('❌ Database connection not available for migration');
+            return;
+        }
+        
         const usersCollection = db.collection('users');
         
         // Add missing fields to documents that don't have them
@@ -215,9 +197,18 @@ const connectDB = async () => {
         }
         // ==================== END MIGRATION ====================
         
+        mongoose.connection.on('error', (err) => {
+            console.error('❌ MongoDB connection error:', err.message);
+        });
+        
+        mongoose.connection.on('disconnected', () => {
+            console.log('⚠️ MongoDB disconnected');
+        });
+        
     } catch (error) {
-        console.error('❌ MongoDB error:', error.message);
-        process.exit(1);
+        console.error('❌ MongoDB connection failed:', error.message);
+        console.log('Retrying in 5 seconds...');
+        setTimeout(connectDB, 5000);
     }
 };
 
