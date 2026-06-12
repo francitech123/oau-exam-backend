@@ -20,16 +20,16 @@ const userSchema = new mongoose.Schema({
     premiumPlan: { type: String, default: '' },
     premiumActivatedAt: { type: Date },
     
-   // ==================== SESSION MANAGEMENT ====================
-sessionToken: { type: String, default: '' },
-sessionExpiry: { type: Date, default: null },
-lastActive: { type: Date, default: null },
-lastLogin: { type: Date, default: null },
+    // ==================== SESSION MANAGEMENT ====================
+    sessionToken: { type: String, default: '' },
+    sessionExpiry: { type: Date, default: null },
+    lastActive: { type: Date, default: null },
+    lastLogin: { type: Date, default: null },
 
-// ==================== ADD THESE THREE FIELDS ====================
-verificationCode: { type: String, default: '' },
-verificationCodeExpiry: { type: Date, default: null },
-pendingSessionToken: { type: String, default: '' },
+    // ==================== VERIFICATION FIELDS ====================
+    verificationCode: { type: String, default: '' },
+    verificationCodeExpiry: { type: Date, default: null },
+    pendingSessionToken: { type: String, default: '' },
 
     // ==================== STATS ====================
     examsTaken: { type: Number, default: 0 },
@@ -98,8 +98,8 @@ userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
 userSchema.index({ leaderboardRank: 1 });
 userSchema.index({ examsTaken: -1 });
-userSchema.index({ isPremium: 1 }); // Added index for premium queries
-userSchema.index({ premiumExpiry: 1 }); // Added index for expiry checks
+userSchema.index({ isPremium: 1 });
+userSchema.index({ premiumExpiry: 1 });
 
 // ==================== PRE-SAVE HOOK: Hash Password ====================
 userSchema.pre('save', async function(next) {
@@ -206,7 +206,7 @@ userSchema.statics.getLeaderboard = async function(limit = 20) {
 userSchema.statics.cleanExpiredSessions = async function() {
     const result = await this.updateMany(
         { sessionExpiry: { $lt: new Date() }, sessionToken: { $ne: '' } },
-        { sessionToken: '', sessionExpiry: null }
+        { $set: { sessionToken: '', sessionExpiry: null } }
     );
     return result.modifiedCount;
 };
@@ -219,9 +219,11 @@ userSchema.statics.cleanExpiredPremium = async function() {
             premiumExpiry: { $lt: new Date() } 
         },
         { 
-            isPremium: false,
-            premiumPlan: '',
-            premiumActivatedAt: null
+            $set: {
+                isPremium: false,
+                premiumPlan: '',
+                premiumActivatedAt: null
+            }
         }
     );
     return result.modifiedCount;
