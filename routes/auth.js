@@ -17,6 +17,33 @@ const generateToken = (id, sessionToken) => {
     );
 };
 
+// ==================== HELPER: Update user with premium fields safely ====================
+const setPremiumFields = (user, isPremium, plan, expiryDate, couponCode = null) => {
+    // Standard premium fields
+    user.isPremium = isPremium;
+    user.premiumPlan = isPremium ? plan : '';
+    user.premiumActivatedAt = isPremium ? new Date() : null;
+    user.premiumExpiry = expiryDate;
+    
+    // Payment system fields (if they exist in schema)
+    if (user.schema.path('paymentStatus')) user.paymentStatus = isPremium ? 'active' : 'inactive';
+    if (user.schema.path('paymentPlan')) user.paymentPlan = isPremium ? plan : '';
+    if (user.schema.path('paymentDate')) user.paymentDate = isPremium ? new Date() : null;
+    if (user.schema.path('paymentExpiry')) user.paymentExpiry = expiryDate;
+    if (user.schema.path('paymentAmount')) user.paymentAmount = isPremium ? 0 : null;
+    if (user.schema.path('paymentReference')) user.paymentReference = isPremium && couponCode ? 'coupon-OAUFREE2026-' + Date.now() : '';
+    
+    // planType fields
+    if (user.schema.path('planType')) user.planType = isPremium ? 'premium' : 'free';
+    if (user.schema.path('premiumExpiresAt')) user.premiumExpiresAt = expiryDate;
+    
+    // Coupon tracking
+    if (user.schema.path('couponActivated')) user.couponActivated = isPremium && couponCode !== null;
+    if (user.schema.path('couponCode')) user.couponCode = isPremium && couponCode ? couponCode.toUpperCase() : '';
+    
+    return user;
+};
+
 // ==================== REGISTER (with Coupon Support) ====================
 router.post('/register', async (req, res) => {
     try {
@@ -103,7 +130,8 @@ router.post('/register', async (req, res) => {
         const sessionToken = crypto.randomBytes(32).toString('hex');
         const sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-        const user = await User.create({
+        // Create user object
+        const userData = {
             fullName,
             username: username.toLowerCase(),
             email: email ? email.toLowerCase() : undefined,
@@ -113,38 +141,6 @@ router.post('/register', async (req, res) => {
             level: level || '100',
             securityQuestion,
             securityAnswer: securityAnswer.toLowerCase(),
-            
-            // ==================== PREMIUM FIELDS (from coupon) ====================
-            // User model premium fields
-            isPremium: couponActivated,
-            premiumPlan: couponActivated ? couponPlan : '',
-            premiumActivatedAt: couponActivated ? new Date() : null,
-            premiumExpiry: premiumExpiryDate,
-            
-            // Payment system fields
-            paymentStatus: couponActivated ? 'active' : 'inactive',
-            paymentPlan: couponActivated ? couponPlan : '',
-            paymentDate: couponActivated ? new Date() : null,
-            paymentExpiry: premiumExpiryDate,
-            paymentAmount: couponActivated ? 0 : null,
-            paymentReference: couponActivated ? 'coupon-OAUFREE2026-' + Date.now() : '',
-            
-            // planType fields (for users.js compatibility)
-            planType: couponActivated ? 'premium' : 'free',
-            premiumExpiresAt: premiumExpiryDate,
-            
-            // Coupon tracking
-            couponActivated: couponActivated,
-            couponCode: couponActivated ? couponCode.toUpperCase() : '',
-            
-            // Payment history
-            paymentHistory: couponActivated ? [{
-                reference: 'coupon-OAUFREE2026',
-                plan: couponPlan,
-                amount: 0,
-                date: new Date(),
-                status: 'coupon_activated'
-            }] : [],
             
             // Session
             sessionToken,
@@ -174,7 +170,41 @@ router.post('/register', async (req, res) => {
                 pushNotifications: true,
                 studyReminderTime: ''
             }
-        });
+        };
+        
+        // Add premium fields if coupon activated
+        if (couponActivated) {
+            userData.isPremium = true;
+            userData.premiumPlan = couponPlan;
+            userData.premiumActivatedAt = new Date();
+            userData.premiumExpiry = premiumExpiryDate;
+            
+            // Optional fields (if schema supports them)
+            if (User.schema.paths.paymentStatus) userData.paymentStatus = 'active';
+            if (User.schema.paths.paymentPlan) userData.paymentPlan = couponPlan;
+            if (User.schema.paths.paymentDate) userData.paymentDate = new Date();
+            if (User.schema.paths.paymentExpiry) userData.paymentExpiry = premiumExpiryDate;
+            if (User.schema.paths.paymentAmount) userData.paymentAmount = 0;
+            if (User.schema.paths.paymentReference) userData.paymentReference = 'coupon-OAUFREE2026-' + Date.now();
+            if (User.schema.paths.planType) userData.planType = 'premium';
+            if (User.schema.paths.premiumExpiresAt) userData.premiumExpiresAt = premiumExpiryDate;
+            if (User.schema.paths.couponActivated) userData.couponActivated = true;
+            if (User.schema.paths.couponCode) userData.couponCode = couponCode.toUpperCase();
+            if (User.schema.paths.paymentHistory) userData.paymentHistory = [{
+                reference: 'coupon-OAUFREE2026',
+                plan: couponPlan,
+                amount: 0,
+                date: new Date(),
+                status: 'coupon_activated'
+            }];
+        } else {
+            userData.isPremium = false;
+            userData.premiumPlan = '';
+            userData.premiumActivatedAt = null;
+            userData.premiumExpiry = null;
+        }
+
+        const user = await User.create(userData);
 
         // Send welcome notification
         try {
@@ -233,7 +263,6 @@ router.post('/register', async (req, res) => {
                 premiumActivatedAt: couponActivated ? new Date() : null,
                 daysLeft: premiumExpiryDate ? Math.ceil((premiumExpiryDate - new Date()) / (1000 * 60 * 60 * 24)) : 0,
                 
-                paymentHistory: user.paymentHistory || [],
                 preferences: user.preferences || {},
                 createdAt: user.createdAt
             }
@@ -248,7 +277,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Smart Session Detection - FIXED) ====================
+// ==================== LOGIN (Smart Session Detection) ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password, deviceInfo, resendVerification } = req.body;
@@ -306,7 +335,6 @@ router.post('/login', async (req, res) => {
 
         // ==================== FIX: CLEAR EXPIRED SESSIONS FIRST ====================
         if (user.sessionExpiry && new Date() > new Date(user.sessionExpiry)) {
-            // Session has expired - clear it
             console.log('⏰ Clearing expired session for:', user.username);
             user.sessionToken = '';
             user.sessionExpiry = null;
@@ -317,20 +345,18 @@ router.post('/login', async (req, res) => {
         }
 
         // ==================== CHECK PREMIUM EXPIRY ====================
-        if (user.isPremium || user.paymentStatus === 'active') {
-            const expiryDate = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
-            if (expiryDate && new Date() > new Date(expiryDate)) {
-                user.isPremium = false;
-                user.premiumPlan = '';
-                user.premiumActivatedAt = null;
-                if (user.paymentStatus === 'active') user.paymentStatus = 'expired';
-                if (user.planType === 'premium' || user.planType === 'trial') user.planType = 'free';
-                await user.save();
-                console.log(`⏰ Premium expired for ${user.username} on login`);
-            }
+        const premiumExpiryField = user.premiumExpiry || (user.schema.paths.paymentExpiry ? user.paymentExpiry : null) || (user.schema.paths.premiumExpiresAt ? user.premiumExpiresAt : null);
+        if ((user.isPremium || (user.schema.paths.paymentStatus && user.paymentStatus === 'active')) && premiumExpiryField && new Date() > new Date(premiumExpiryField)) {
+            user.isPremium = false;
+            user.premiumPlan = '';
+            user.premiumActivatedAt = null;
+            if (user.schema.paths.paymentStatus) user.paymentStatus = 'expired';
+            if (user.schema.paths.planType) user.planType = 'free';
+            await user.save();
+            console.log(`⏰ Premium expired for ${user.username} on login`);
         }
 
-        // ==================== FIX: RELOAD USER AFTER CLEANUP ====================
+        // ==================== RELOAD USER AFTER CLEANUP ====================
         user = await User.findById(user._id);
 
         // ==================== CHECK IF USER HAS ACTIVE SESSION ====================
@@ -339,7 +365,7 @@ router.post('/login', async (req, res) => {
                                   user.sessionExpiry && 
                                   new Date() < new Date(user.sessionExpiry);
 
-        console.log('🔍 Session check for', user.username, '| hasActiveSession:', hasActiveSession, '| sessionToken:', user.sessionToken ? user.sessionToken.substring(0, 8) + '...' : 'none');
+        console.log('🔍 Session check for', user.username, '| hasActiveSession:', hasActiveSession);
 
         if (!hasActiveSession) {
             // ==================== NO ACTIVE SESSION - DIRECT LOGIN ====================
@@ -369,8 +395,8 @@ router.post('/login', async (req, res) => {
 
             const token = generateToken(user._id, sessionToken);
 
-            const premiumExpiry = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
-            const isPremiumActive = (user.isPremium || user.paymentStatus === 'active') && 
+            const premiumExpiry = user.premiumExpiry || (user.schema.paths.paymentExpiry ? user.paymentExpiry : null) || (user.schema.paths.premiumExpiresAt ? user.premiumExpiresAt : null);
+            const isPremiumActive = (user.isPremium || (user.schema.paths.paymentStatus && user.paymentStatus === 'active')) && 
                                      premiumExpiry && new Date() < new Date(premiumExpiry);
 
             console.log('✅ Direct login successful:', user.username, '| Premium:', isPremiumActive);
@@ -402,13 +428,10 @@ router.post('/login', async (req, res) => {
                     scores: user.scores || [],
                     achievements: user.achievements || [],
                     isPremium: isPremiumActive,
-                    premiumPlan: isPremiumActive ? (user.premiumPlan || user.paymentPlan || 'semester') : 'free',
+                    premiumPlan: isPremiumActive ? (user.premiumPlan || 'semester') : 'free',
                     premiumExpiry: premiumExpiry,
-                    premiumActivatedAt: user.premiumActivatedAt || user.paymentDate,
+                    premiumActivatedAt: user.premiumActivatedAt,
                     daysLeft: premiumExpiry && isPremiumActive ? Math.ceil((new Date(premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
-                    couponActivated: user.couponActivated || false,
-                    couponCode: user.couponCode || '',
-                    paymentHistory: user.paymentHistory || [],
                     preferences: user.preferences || {},
                     createdAt: user.createdAt,
                     lastLogin: user.lastLogin
@@ -427,8 +450,6 @@ router.post('/login', async (req, res) => {
         user.verificationCodeExpiry = verificationCodeExpiry;
         user.pendingSessionToken = pendingSessionToken;
         await user.save();
-
-        console.log('📋 Saved verification - Code:', verificationCode, '| PendingToken:', pendingSessionToken.substring(0, 8) + '...');
 
         await Notification.create({
             user: user._id,
@@ -461,28 +482,20 @@ router.post('/verify-login', async (req, res) => {
     try {
         const { username, verificationCode, pendingSessionToken } = req.body;
 
-        console.log('🔍 Verify attempt - Username:', username, '| Code:', verificationCode, '| Token:', pendingSessionToken?.substring(0, 8) + '...');
-
         if (!username || !verificationCode || !pendingSessionToken) {
             return res.status(400).json({ error: 'Missing required fields. Please login again.' });
         }
 
         const user = await User.findOne({ username: username.toLowerCase() });
         if (!user) {
-            console.log('❌ User not found:', username);
             return res.status(401).json({ error: 'User not found. Please login again.' });
         }
 
-        console.log('📋 DB - Stored code:', user.verificationCode, '| Received:', verificationCode);
-        console.log('📋 DB - Stored token:', user.pendingSessionToken?.substring(0, 8) + '...', '| Received:', pendingSessionToken?.substring(0, 8) + '...');
-
         if (String(user.verificationCode) !== String(verificationCode)) {
-            console.log('❌ Code mismatch - DB:', user.verificationCode, 'Received:', verificationCode);
             return res.status(401).json({ error: 'Invalid verification code. Please check the code and try again.' });
         }
 
         if (user.verificationCodeExpiry && new Date() > new Date(user.verificationCodeExpiry)) {
-            console.log('❌ Code expired at:', user.verificationCodeExpiry);
             user.verificationCode = '';
             user.verificationCodeExpiry = null;
             user.pendingSessionToken = '';
@@ -491,7 +504,6 @@ router.post('/verify-login', async (req, res) => {
         }
 
         if (user.pendingSessionToken !== pendingSessionToken) {
-            console.log('❌ Token mismatch');
             return res.status(401).json({ error: 'Session expired. Please login again.' });
         }
 
@@ -534,11 +546,9 @@ router.post('/verify-login', async (req, res) => {
 
         const token = generateToken(user._id, sessionToken);
 
-        const premiumExpiry = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
-        const isPremiumActive = (user.isPremium || user.paymentStatus === 'active') && 
+        const premiumExpiry = user.premiumExpiry || (user.schema.paths.paymentExpiry ? user.paymentExpiry : null) || (user.schema.paths.premiumExpiresAt ? user.premiumExpiresAt : null);
+        const isPremiumActive = (user.isPremium || (user.schema.paths.paymentStatus && user.paymentStatus === 'active')) && 
                                  premiumExpiry && new Date() < new Date(premiumExpiry);
-
-        console.log('✅ Login completed for:', user.username, '| Premium:', isPremiumActive);
 
         res.json({
             success: true,
@@ -566,17 +576,11 @@ router.post('/verify-login', async (req, res) => {
                 referralLink: user.referralLink || '',
                 scores: user.scores || [],
                 achievements: user.achievements || [],
-                
-                // Premium info
                 isPremium: isPremiumActive,
-                premiumPlan: isPremiumActive ? (user.premiumPlan || user.paymentPlan || 'semester') : 'free',
+                premiumPlan: isPremiumActive ? (user.premiumPlan || 'semester') : 'free',
                 premiumExpiry: premiumExpiry,
-                premiumActivatedAt: user.premiumActivatedAt || user.paymentDate,
+                premiumActivatedAt: user.premiumActivatedAt,
                 daysLeft: premiumExpiry && isPremiumActive ? Math.ceil((new Date(premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
-                couponActivated: user.couponActivated || false,
-                couponCode: user.couponCode || '',
-                
-                paymentHistory: user.paymentHistory || [],
                 preferences: user.preferences || {},
                 createdAt: user.createdAt,
                 lastLogin: user.lastLogin
@@ -631,10 +635,9 @@ router.get('/me', protect, async (req, res) => {
             averageScore = Math.round(sum / user.scores.length);
         }
 
-        // Check premium status
-        const premiumExpiry = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
-        const isPremiumActive = (user.isPremium || user.paymentStatus === 'active') && 
-                                 premiumExpiry && new Date() < new Date(premiumExpiry);
+        // Check premium status from all possible sources
+        const premiumExpiry = user.premiumExpiry;
+        const isPremiumActive = user.isPremium && premiumExpiry && new Date() < new Date(premiumExpiry);
 
         res.json({
             success: true,
@@ -652,14 +655,12 @@ router.get('/me', protect, async (req, res) => {
                 examsTaken: user.examsTaken || 0,
                 testsTaken: user.testsTaken || 0,
                 
-                // Premium info (synced from all sources)
+                // Premium info
                 isPremium: isPremiumActive,
-                premiumPlan: isPremiumActive ? (user.premiumPlan || user.paymentPlan || user.planType || 'semester') : 'free',
+                premiumPlan: isPremiumActive ? (user.premiumPlan || 'semester') : 'free',
                 premiumExpiry: premiumExpiry,
-                premiumActivatedAt: user.premiumActivatedAt || user.paymentDate,
+                premiumActivatedAt: user.premiumActivatedAt,
                 daysLeft: premiumExpiry && isPremiumActive ? Math.ceil((new Date(premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
-                couponActivated: user.couponActivated || false,
-                couponCode: user.couponCode || '',
                 
                 totalStudyTime: user.totalStudyTime || 0,
                 currentStreak: user.currentStreak || 0,
@@ -670,7 +671,6 @@ router.get('/me', protect, async (req, res) => {
                 referralLink: user.referralLink || '',
                 scores: user.scores || [],
                 achievements: user.achievements || [],
-                paymentHistory: user.paymentHistory || [],
                 preferences: user.preferences || {},
                 lastActive: user.lastActive,
                 lastLogin: user.lastLogin,
@@ -799,32 +799,23 @@ router.put('/preferences', protect, async (req, res) => {
 // ==================== PREMIUM ACCESS CHECK ====================
 router.get('/access-check', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id)
-            .select('isPremium premiumExpiry premiumPlan paymentStatus paymentExpiry paymentPlan planType premiumExpiresAt couponActivated isAdmin');
+        const user = await User.findById(req.user._id).select('isPremium premiumExpiry premiumPlan isAdmin');
 
         if (!user) return res.status(404).json({ error: 'User not found' });
 
-        // Unified premium check
-        const premiumExpiry = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
-        const isPremiumActive = 
-            user.isAdmin ||
-            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry)) ||
-            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
-            ((user.planType === 'premium' || user.planType === 'trial') && user.premiumExpiresAt && new Date() < new Date(user.premiumExpiresAt)) ||
-            (user.couponActivated && premiumExpiry && new Date() < new Date(premiumExpiry));
+        const isPremiumActive = user.isAdmin || (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry));
 
-        const daysLeft = premiumExpiry && isPremiumActive
-            ? Math.ceil((new Date(premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24))
+        const daysLeft = user.premiumExpiry && isPremiumActive && !user.isAdmin
+            ? Math.ceil((new Date(user.premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24))
             : 0;
 
         res.json({
             success: true,
             isPremium: isPremiumActive,
-            premiumPlan: isPremiumActive ? (user.premiumPlan || user.paymentPlan || 'premium') : 'free',
-            premiumExpiry: premiumExpiry,
+            premiumPlan: isPremiumActive ? (user.premiumPlan || 'premium') : 'free',
+            premiumExpiry: user.premiumExpiry,
             daysLeft: daysLeft,
-            isAdmin: user.isAdmin || false,
-            couponActivated: user.couponActivated || false
+            isAdmin: user.isAdmin || false
         });
     } catch (error) {
         console.error('❌ Access check error:', error);
