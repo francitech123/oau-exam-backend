@@ -248,14 +248,19 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN (Smart Session Detection) ====================
+// ==================== LOGIN (Smart Session Detection - FIXED) ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password, deviceInfo, resendVerification } = req.body;
         const loginValue = username || email;
 
-        if (!loginValue || !password) {
-            return res.status(400).json({ error: 'Please provide username/email and password' });
+        if (!loginValue) {
+            return res.status(400).json({ error: 'Please provide username/email' });
+        }
+        
+        // Allow resend without password
+        if (!password && !resendVerification) {
+            return res.status(400).json({ error: 'Please provide password' });
         }
 
         // Find user by username or email
@@ -267,11 +272,6 @@ router.post('/login', async (req, res) => {
         }
 
         if (!user) {
-            return res.status(401).json({ error: 'Invalid username/email or password' });
-        }
-
-        const isMatch = await user.comparePassword(password);
-        if (!isMatch) {
             return res.status(401).json({ error: 'Invalid username/email or password' });
         }
 
@@ -298,31 +298,51 @@ router.post('/login', async (req, res) => {
             return res.json({ success: true, message: 'New verification code sent.' });
         }
 
-        // ==================== CHECK PREMIUM EXPIRY ON LOGIN ====================
-        let premiumChanged = false;
-        
-        // Check if premium has expired
+        // ==================== CHECK PASSWORD ====================
+        const isMatch = await user.comparePassword(password);
+        if (!isMatch) {
+            return res.status(401).json({ error: 'Invalid username/email or password' });
+        }
+
+        // ==================== FIX: CLEAR EXPIRED SESSIONS FIRST ====================
+        if (user.sessionExpiry && new Date() > new Date(user.sessionExpiry)) {
+            // Session has expired - clear it
+            console.log('⏰ Clearing expired session for:', user.username);
+            user.sessionToken = '';
+            user.sessionExpiry = null;
+            user.verificationCode = '';
+            user.verificationCodeExpiry = null;
+            user.pendingSessionToken = '';
+            await user.save();
+        }
+
+        // ==================== CHECK PREMIUM EXPIRY ====================
         if (user.isPremium || user.paymentStatus === 'active') {
             const expiryDate = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
             if (expiryDate && new Date() > new Date(expiryDate)) {
-                // Premium expired
                 user.isPremium = false;
                 user.premiumPlan = '';
                 user.premiumActivatedAt = null;
                 if (user.paymentStatus === 'active') user.paymentStatus = 'expired';
                 if (user.planType === 'premium' || user.planType === 'trial') user.planType = 'free';
-                premiumChanged = true;
+                await user.save();
                 console.log(`⏰ Premium expired for ${user.username} on login`);
             }
         }
 
+        // ==================== FIX: RELOAD USER AFTER CLEANUP ====================
+        user = await User.findById(user._id);
+
         // ==================== CHECK IF USER HAS ACTIVE SESSION ====================
         const hasActiveSession = user.sessionToken && 
+                                  user.sessionToken !== '' && 
                                   user.sessionExpiry && 
                                   new Date() < new Date(user.sessionExpiry);
 
+        console.log('🔍 Session check for', user.username, '| hasActiveSession:', hasActiveSession, '| sessionToken:', user.sessionToken ? user.sessionToken.substring(0, 8) + '...' : 'none');
+
         if (!hasActiveSession) {
-            // NO active session - allow direct login
+            // ==================== NO ACTIVE SESSION - DIRECT LOGIN ====================
             console.log('✅ No active session - Direct login for:', user.username);
             
             const sessionToken = crypto.randomBytes(32).toString('hex');
@@ -335,8 +355,6 @@ router.post('/login', async (req, res) => {
             user.pendingSessionToken = '';
             user.lastActive = new Date();
             user.lastLogin = new Date();
-
-            if (premiumChanged) await user.save();
 
             let averageScore = 0;
             if (user.scores && user.scores.length > 0) {
@@ -351,7 +369,6 @@ router.post('/login', async (req, res) => {
 
             const token = generateToken(user._id, sessionToken);
 
-            // Calculate premium days left
             const premiumExpiry = user.premiumExpiry || user.paymentExpiry || user.premiumExpiresAt;
             const isPremiumActive = (user.isPremium || user.paymentStatus === 'active') && 
                                      premiumExpiry && new Date() < new Date(premiumExpiry);
@@ -384,8 +401,6 @@ router.post('/login', async (req, res) => {
                     referralLink: user.referralLink || '',
                     scores: user.scores || [],
                     achievements: user.achievements || [],
-                    
-                    // Premium info
                     isPremium: isPremiumActive,
                     premiumPlan: isPremiumActive ? (user.premiumPlan || user.paymentPlan || 'semester') : 'free',
                     premiumExpiry: premiumExpiry,
@@ -393,7 +408,6 @@ router.post('/login', async (req, res) => {
                     daysLeft: premiumExpiry && isPremiumActive ? Math.ceil((new Date(premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
                     couponActivated: user.couponActivated || false,
                     couponCode: user.couponCode || '',
-                    
                     paymentHistory: user.paymentHistory || [],
                     preferences: user.preferences || {},
                     createdAt: user.createdAt,
@@ -412,10 +426,9 @@ router.post('/login', async (req, res) => {
         user.verificationCode = verificationCode;
         user.verificationCodeExpiry = verificationCodeExpiry;
         user.pendingSessionToken = pendingSessionToken;
-        if (premiumChanged) await user.save();
-        else await user.save();
+        await user.save();
 
-        console.log('📋 Saved - Code:', verificationCode, '| Token:', pendingSessionToken.substring(0, 8) + '...');
+        console.log('📋 Saved verification - Code:', verificationCode, '| PendingToken:', pendingSessionToken.substring(0, 8) + '...');
 
         await Notification.create({
             user: user._id,
