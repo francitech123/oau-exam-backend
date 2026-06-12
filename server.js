@@ -1,3 +1,6 @@
+// Clear Mongoose model cache to force schema reload
+delete mongoose.connection.models['User'];
+delete mongoose.models['User'];
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
@@ -174,8 +177,7 @@ const connectDB = async () => {
         console.log('✅ MongoDB connected');
         
         // ==================== ONE-TIME SCHEMA MIGRATION ====================
-        // Add verification fields to all existing users
-        const db = mongoose.connection.db;
+    
         const usersCollection = db.collection('users');
         
         // Add missing fields to documents that don't have them
