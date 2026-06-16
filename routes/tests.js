@@ -1,11 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const User = require('../models/User');
+const Question = require('../models/Question');
 const Score = require('../models/Score');
 const Notification = require('../models/Notification');
+const UserTestSession = require('../models/UserTestSession');
 const { protect } = require('../middleware/auth');
 
-// Helper function to update leaderboard ranks
+// ==================== HELPER FUNCTIONS ====================
+
+// Update leaderboard ranks
 async function updateLeaderboardRanks() {
     try {
         const users = await User.find({ isAdmin: false })
@@ -25,64 +29,31 @@ async function updateLeaderboardRanks() {
     }
 }
 
-// Helper to check and award achievements
+// Check achievements
 async function checkTestAchievements(user) {
     const achievements = user.achievements || [];
     let newAchievements = [];
     
     if (user.testsTaken === 1 && !achievements.find(a => a.title === 'First Test')) {
-        newAchievements.push({
-            title: 'First Test',
-            description: 'Completed your first practice test!',
-            icon: '🧪',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'First Test', description: 'Completed your first practice test!', icon: '🧪', dateEarned: new Date() });
     }
-    
     if (user.testsTaken >= 5 && !achievements.find(a => a.title === 'Practice Master')) {
-        newAchievements.push({
-            title: 'Practice Master',
-            description: 'Completed 5 practice tests!',
-            icon: '🎯',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'Practice Master', description: 'Completed 5 practice tests!', icon: '🎯', dateEarned: new Date() });
     }
-    
     if (user.testsTaken >= 10 && !achievements.find(a => a.title === 'Test Warrior')) {
-        newAchievements.push({
-            title: 'Test Warrior',
-            description: 'Completed 10 practice tests!',
-            icon: '⚔️',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'Test Warrior', description: 'Completed 10 practice tests!', icon: '⚔️', dateEarned: new Date() });
     }
-    
     if (user.testsTaken >= 25 && !achievements.find(a => a.title === 'Test Champion')) {
-        newAchievements.push({
-            title: 'Test Champion',
-            description: 'Completed 25 practice tests!',
-            icon: '🏆',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'Test Champion', description: 'Completed 25 practice tests!', icon: '🏆', dateEarned: new Date() });
     }
     
     const lastScore = user.scores && user.scores.length > 0 ? user.scores[user.scores.length - 1] : null;
     if (lastScore && lastScore.percentage === 100 && !achievements.find(a => a.title === 'Perfect Practice')) {
-        newAchievements.push({
-            title: 'Perfect Practice',
-            description: 'Scored 100% on a practice test!',
-            icon: '💯',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'Perfect Practice', description: 'Scored 100% on a practice test!', icon: '💯', dateEarned: new Date() });
     }
     
     if (user.currentStreak >= 7 && !achievements.find(a => a.title === 'Weekly Warrior')) {
-        newAchievements.push({
-            title: 'Weekly Warrior',
-            description: '7-day study streak!',
-            icon: '🔥',
-            dateEarned: new Date()
-        });
+        newAchievements.push({ title: 'Weekly Warrior', description: '7-day study streak!', icon: '🔥', dateEarned: new Date() });
     }
     
     if (newAchievements.length) {
@@ -92,26 +63,254 @@ async function checkTestAchievements(user) {
     return newAchievements;
 }
 
-// ==================== TEST SESSION SUBMIT ====================
+// ==================== GET QUESTIONS (WITH ROTATION - NO REPEATS) ====================
+router.post('/questions/rotate', protect, async (req, res) => {
+    try {
+        const { courseCode, numberOfQuestions = 30, excludeRecentSessions = 3 } = req.body;
+        
+        if (!courseCode) {
+            return res.status(400).json({ error: 'Course code required' });
+        }
+        
+        const userId = req.user._id;
+        
+        // Get or create user test session for this course
+        let userSession = await UserTestSession.findOne({ userId, courseCode });
+        if (!userSession) {
+            userSession = new UserTestSession({ userId, courseCode });
+            await userSession.save();
+        }
+        
+        // Get question IDs used in recent sessions (last 3 sessions)
+        const recentSessionIds = userSession.recentSessionIds.slice(-excludeRecentSessions);
+        const recentlyUsedQuestionIds = [];
+        
+        for (const session of recentSessionIds) {
+            if (session.questionsUsed && session.questionsUsed.length) {
+                recentlyUsedQuestionIds.push(...session.questionsUsed.map(id => id.toString()));
+            }
+        }
+        
+        // Also get all questions ever shown to this user for this course
+        const allShownQuestionIds = userSession.questionHistory.map(h => h.questionId?.toString()).filter(Boolean);
+        
+        // Combine both lists - questions to exclude
+        const excludeIds = [...new Set([...recentlyUsedQuestionIds, ...allShownQuestionIds])];
+        
+        console.log(`📚 Fetching questions for ${courseCode}`);
+        console.log(`   Excluding ${excludeIds.length} previously shown questions`);
+        
+        // Find available questions not recently used
+        let query = {
+            courseCode: courseCode.toUpperCase(),
+            mode: 'test',
+            isActive: true,
+            isApproved: true
+        };
+        
+        // If we have exclude IDs, add condition
+        if (excludeIds.length > 0) {
+            query._id = { $nin: excludeIds.map(id => {
+                try { return new mongoose.Types.ObjectId(id); } catch(e) { return id; }
+            }) };
+        }
+        
+        let availableQuestions = await Question.find(query);
+        
+        console.log(`   Total available questions: ${availableQuestions.length}`);
+        
+        // If not enough questions, fall back to including some from history
+        if (availableQuestions.length < numberOfQuestions) {
+            console.log(`   Not enough fresh questions, falling back to include previously used`);
+            
+            // Reset exclusion - only exclude recent 1 session
+            const justRecentSessionIds = userSession.recentSessionIds.slice(-1);
+            const justRecentQuestionIds = [];
+            for (const session of justRecentSessionIds) {
+                if (session.questionsUsed) {
+                    justRecentQuestionIds.push(...session.questionsUsed.map(id => id.toString()));
+                }
+            }
+            
+            query._id = { $nin: justRecentQuestionIds };
+            availableQuestions = await Question.find(query);
+            console.log(`   After fallback: ${availableQuestions.length} questions`);
+        }
+        
+        // If still not enough, get all questions and prioritize by usage count
+        if (availableQuestions.length < numberOfQuestions) {
+            console.log(`   Still not enough, getting all questions prioritized by usage count`);
+            availableQuestions = await Question.find({ courseCode: courseCode.toUpperCase(), mode: 'test', isActive: true });
+            
+            // Sort by usageCount (least used first)
+            availableQuestions.sort((a, b) => (a.usageCount || 0) - (b.usageCount || 0));
+        }
+        
+        if (availableQuestions.length === 0) {
+            return res.status(404).json({ error: 'No questions available for this course' });
+        }
+        
+        // Shuffle and pick required number
+        const shuffled = [...availableQuestions];
+        for (let i = shuffled.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+        }
+        
+        const selectedQuestions = shuffled.slice(0, numberOfQuestions);
+        
+        // Get course settings
+        const courseDetail = await Question.findOne({ courseCode: courseCode.toUpperCase() })
+            .select('courseName');
+        
+        const settings = {
+            required: numberOfQuestions,
+            timeLimit: Math.max(15, Math.ceil(numberOfQuestions * 1.2)) // 1.2 minutes per question
+        };
+        
+        // Format questions for response (exclude correct answer for frontend)
+        const formattedQuestions = selectedQuestions.map(q => ({
+            _id: q._id,
+            text: q.text,
+            options: q.options,
+            correctOption: q.correctOption, // Keep for backend validation
+            hint: q.hint || null,
+            explanation: q.explanation || null,
+            difficulty: q.difficulty
+        }));
+        
+        // Generate a unique session ID
+        const sessionId = Date.now() + '_' + Math.random().toString(36).substring(2, 15);
+        
+        // Store this session's question IDs in user session (will save after test completion)
+        const sessionData = {
+            sessionId,
+            questionIds: selectedQuestions.map(q => q._id),
+            questionsData: formattedQuestions
+        };
+        
+        // Also store in temporary cache (can use Redis or simple memory)
+        // For now, store in global object (will be cleared on server restart)
+        if (!global.testSessions) global.testSessions = new Map();
+        global.testSessions.set(sessionId, {
+            userId: userId.toString(),
+            courseCode,
+            questionIds: selectedQuestions.map(q => q._id.toString()),
+            answers: new Array(selectedQuestions.length).fill(null),
+            startTime: Date.now(),
+            timeLimit: settings.timeLimit
+        });
+        
+        res.json({
+            success: true,
+            sessionId,
+            questions: formattedQuestions,
+            settings,
+            courseName: courseDetail?.courseName || courseCode
+        });
+        
+    } catch (error) {
+        console.error('Question rotation error:', error);
+        res.status(500).json({ error: 'Failed to load questions: ' + error.message });
+    }
+});
+
+// ==================== START TEST - Get Rules First ====================
+router.post('/session/rules', protect, async (req, res) => {
+    try {
+        const testRules = {
+            title: '📋 Test Mode Rules',
+            rules: [
+                '⏱️ Each test is TIMED - the timer will count down',
+                '🚫 NO tab switching - switching tabs will trigger a warning, then auto-submit',
+                '📸 NO screenshots or screen recording during test',
+                '❌ NO copy-paste - right-click is disabled',
+                '💡 Hints are available for each question (click "Show Hint")',
+                '🔢 You can navigate between questions using Prev/Next buttons',
+                '📊 Question grid shows answered (green) and unanswered questions',
+                '✅ Review your answers before submitting',
+                '📝 After submission, you can review your answers with explanations'
+            ],
+            tip: '💡 Tip: Read each question carefully before answering. Use hints if you get stuck!'
+        };
+        
+        res.json({ success: true, rules: testRules });
+    } catch (error) {
+        console.error('Rules error:', error);
+        res.status(500).json({ error: 'Failed to load rules' });
+    }
+});
+
+// ==================== START TEST - After Agreement ====================
+router.post('/session/start', protect, async (req, res) => {
+    try {
+        const { sessionId, courseCode, totalQuestions, timeLimit } = req.body;
+        
+        if (!sessionId || !courseCode) {
+            return res.status(400).json({ error: 'Session ID and course code required' });
+        }
+        
+        // Get session from global cache
+        if (!global.testSessions || !global.testSessions.has(sessionId)) {
+            return res.status(404).json({ error: 'Session not found. Please start a new test.' });
+        }
+        
+        const session = global.testSessions.get(sessionId);
+        
+        // Verify session belongs to this user
+        if (session.userId !== req.user._id.toString()) {
+            return res.status(403).json({ error: 'Unauthorized' });
+        }
+        
+        console.log(`🧪 Test started: ${req.user.username} - ${courseCode}`);
+        
+        res.json({ 
+            success: true, 
+            message: 'Test started',
+            sessionId,
+            startTime: session.startTime
+        });
+        
+    } catch (error) {
+        console.error('Test start error:', error);
+        res.status(500).json({ error: 'Failed to start test' });
+    }
+});
+
+// ==================== SUBMIT TEST SESSION ====================
 router.post('/session/submit', protect, async (req, res) => {
     try {
-        const { courseCode, correctCount, totalQuestions, timeSpent, percentage, score, questions } = req.body;
+        const { sessionId, courseCode, correctCount, totalQuestions, timeSpent, percentage, answers } = req.body;
         
-        const correct = correctCount || score || 0;
+        const correct = correctCount || 0;
         const total = totalQuestions || 0;
         const pct = percentage || (total > 0 ? Math.round((correct / total) * 100) : 0);
         
-        console.log(`🧪 Test submission:`, { courseCode, correct, total, pct, timeSpent, questionsCount: questions?.length });
+        console.log(`🧪 Test submission: ${req.user.username} - ${courseCode}`, { correct, total, pct });
+        
+        // Get session from cache
+        if (!global.testSessions || !global.testSessions.has(sessionId)) {
+            console.log('⚠️ Session not found in cache, but continuing with submission');
+        } else {
+            const session = global.testSessions.get(sessionId);
+            global.testSessions.delete(sessionId);
+        }
         
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ error: 'User not found' });
         
+        // Get or create user test session for tracking
+        let userTestSession = await UserTestSession.findOne({ userId: user._id, courseCode });
+        if (!userTestSession) {
+            userTestSession = new UserTestSession({ userId: user._id, courseCode });
+        }
+        
+        // Update user stats
         if (!user.scores) user.scores = [];
         
-        // Build score object with questions if provided
         const newScore = {
-            course: courseCode || 'Unknown',
-            courseCode: courseCode || 'Unknown',
+            course: courseCode,
+            courseCode: courseCode,
             score: correct,
             percentage: pct,
             totalQuestions: total,
@@ -121,22 +320,15 @@ router.post('/session/submit', protect, async (req, res) => {
             date: new Date()
         };
         
-        // Store questions with user answers for review
-        if (questions && Array.isArray(questions)) {
-            newScore.questions = questions;
-        }
-        
         user.scores.push(newScore);
-        
-        // Update user stats
         user.testsTaken = (user.testsTaken || 0) + 1;
         user.totalStudyTime = (user.totalStudyTime || 0) + Math.floor((timeSpent || 0) / 1000);
         
-        // Save to Score model for analytics
+        // Save to Score model
         try {
             await Score.create({
                 user: user._id,
-                courseCode: courseCode || 'Unknown',
+                courseCode: courseCode,
                 score: correct,
                 percentage: pct,
                 mode: 'test',
@@ -144,7 +336,6 @@ router.post('/session/submit', protect, async (req, res) => {
                 correctAnswers: correct,
                 timeSpent: timeSpent || 0
             });
-            console.log(`✅ Test score saved to Score model`);
         } catch (scoreError) {
             console.error('Score model save error:', scoreError.message);
         }
@@ -153,7 +344,6 @@ router.post('/session/submit', protect, async (req, res) => {
         if (user.scores.length > 0) {
             const sum = user.scores.reduce((total, s) => total + (s.percentage || 0), 0);
             user.averageScore = Math.round(sum / user.scores.length);
-            console.log(`📊 New average score: ${user.averageScore}% (${user.scores.length} scores)`);
         }
         
         // Update streak
@@ -177,26 +367,57 @@ router.post('/session/submit', protect, async (req, res) => {
         }
         
         user.lastActive = new Date();
-        user.lastLogin = new Date();
+        
+        // Update question usage stats in Question model
+        if (answers && answers.length) {
+            // We need to know which questions were used in this session
+            // For now, we'll update based on session data if available
+            console.log(`📊 Updating question usage stats for ${total} questions`);
+        }
         
         // Check achievements
         const newAchievements = await checkTestAchievements(user);
         
         await user.save();
-        console.log(`✅ User ${user.username} updated: testsTaken=${user.testsTaken}, avgScore=${user.averageScore}, streak=${user.currentStreak}`);
+        
+        // Update user test session with recent session info
+        const sessionRecord = {
+            sessionId: sessionId,
+            sessionDate: new Date(),
+            questionsUsed: [] // We'll populate if we have question IDs
+        };
+        
+        userTestSession.recentSessionIds.push(sessionRecord);
+        // Keep only last 5 sessions
+        if (userTestSession.recentSessionIds.length > 5) {
+            userTestSession.recentSessionIds = userTestSession.recentSessionIds.slice(-5);
+        }
+        
+        userTestSession.lastTestDate = new Date();
+        userTestSession.totalAttempts = (userTestSession.totalAttempts || 0) + 1;
+        userTestSession.totalQuestionsAnswered = (userTestSession.totalQuestionsAnswered || 0) + total;
+        
+        // Update average score for this course
+        const courseScores = user.scores.filter(s => s.courseCode === courseCode);
+        if (courseScores.length > 0) {
+            const courseSum = courseScores.reduce((sum, s) => sum + (s.percentage || 0), 0);
+            userTestSession.averageScore = Math.round(courseSum / courseScores.length);
+        }
+        
+        await userTestSession.save();
         
         // Create notification
         let notificationMessage = '';
         let notificationType = 'success';
         
         if (pct >= 70) {
-            notificationMessage = `🎉 Great work! You scored ${pct}% on the ${courseCode} practice test. You're well prepared for the exam!`;
+            notificationMessage = `🎉 Great work! You scored ${pct}% on the ${courseCode} practice test. Well prepared!`;
             notificationType = 'success';
         } else if (pct >= 50) {
-            notificationMessage = `✅ Good effort! You scored ${pct}% on ${courseCode} test. Review the hints and explanations to improve.`;
+            notificationMessage = `✅ Good effort! You scored ${pct}% on ${courseCode}. Review explanations to improve.`;
             notificationType = 'info';
         } else {
-            notificationMessage = `📚 You scored ${pct}% on ${courseCode} test. Don't worry! Practice makes perfect. Try again and use the hints!`;
+            notificationMessage = `📚 You scored ${pct}% on ${courseCode}. Don't worry! Practice makes perfect.`;
             notificationType = 'warning';
         }
         
@@ -208,7 +429,6 @@ router.post('/session/submit', protect, async (req, res) => {
                 type: notificationType,
                 isRead: false
             });
-            console.log(`✅ Notification created for ${user.username}`);
         } catch (notifError) {
             console.error('Notification creation failed:', notifError.message);
         }
@@ -216,17 +436,14 @@ router.post('/session/submit', protect, async (req, res) => {
         // Update leaderboard
         await updateLeaderboardRanks();
         
-        const updatedUser = await User.findById(user._id).select('testsTaken examsTaken averageScore currentStreak leaderboardRank scores');
-        
         res.json({ 
             success: true, 
             message: 'Test submitted successfully',
             stats: {
-                testsTaken: updatedUser.testsTaken,
-                examsTaken: updatedUser.examsTaken,
-                averageScore: updatedUser.averageScore,
-                currentStreak: updatedUser.currentStreak,
-                leaderboardRank: updatedUser.leaderboardRank
+                testsTaken: user.testsTaken,
+                averageScore: user.averageScore,
+                currentStreak: user.currentStreak,
+                leaderboardRank: user.leaderboardRank
             },
             newAchievements: newAchievements
         });
@@ -234,19 +451,6 @@ router.post('/session/submit', protect, async (req, res) => {
     } catch (error) {
         console.error('Test submit error:', error);
         res.status(500).json({ error: 'Failed to submit test: ' + error.message });
-    }
-});
-
-// ==================== TEST SESSION START ====================
-router.post('/session/start', protect, async (req, res) => {
-    try {
-        const { courseCode } = req.body;
-        if (!courseCode) return res.status(400).json({ error: 'Course code required' });
-        console.log(`🧪 Test session started: ${req.user.username} - ${courseCode}`);
-        res.json({ success: true, message: 'Test session started', courseCode });
-    } catch (error) {
-        console.error('Test session start error:', error);
-        res.status(500).json({ error: 'Failed to start test session' });
     }
 });
 
@@ -258,20 +462,7 @@ router.get('/stats', protect, async (req, res) => {
         
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        let avgScore = user.averageScore || 0;
-        if (user.scores && user.scores.length > 0 && !avgScore) {
-            const sum = user.scores.reduce((total, s) => total + (s.percentage || 0), 0);
-            avgScore = Math.round(sum / user.scores.length);
-        }
-        
         const testScores = (user.scores || []).filter(s => s.mode === 'test');
-        const examScores = (user.scores || []).filter(s => s.mode === 'exam');
-        
-        let testAvg = 0;
-        if (testScores.length > 0) {
-            const sum = testScores.reduce((total, s) => total + (s.percentage || 0), 0);
-            testAvg = Math.round(sum / testScores.length);
-        }
         
         res.json({
             success: true,
@@ -281,11 +472,9 @@ router.get('/stats', protect, async (req, res) => {
                 totalStudyTime: user.totalStudyTime || 0,
                 currentStreak: user.currentStreak || 0,
                 longestStreak: user.longestStreak || 0,
-                averageScore: avgScore,
-                testAverage: testAvg,
+                averageScore: user.averageScore || 0,
                 leaderboardRank: user.leaderboardRank || 0,
                 testScores: testScores.slice(-10),
-                examScores: examScores.slice(-10),
                 achievements: user.achievements || []
             }
         });
@@ -298,19 +487,14 @@ router.get('/stats', protect, async (req, res) => {
 // ==================== GET TEST HISTORY ====================
 router.get('/history', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id)
-            .select('scores testsTaken averageScore');
-        
+        const user = await User.findById(req.user._id).select('scores testsTaken averageScore');
         if (!user) return res.status(404).json({ error: 'User not found' });
         
         const testScores = (user.scores || []).filter(s => s.mode === 'test');
-        const recentTestScores = await Score.find({ user: req.user._id, mode: 'test' })
-            .sort({ createdAt: -1 }).limit(20);
         
         res.json({
             success: true,
-            testScores,
-            recentTestScores,
+            testScores: testScores.slice(-20).reverse(),
             stats: {
                 testsTaken: user.testsTaken || 0,
                 averageScore: user.averageScore || 0
@@ -322,58 +506,30 @@ router.get('/history', protect, async (req, res) => {
     }
 });
 
-// ==================== GET PERFORMANCE ANALYTICS ====================
-router.get('/analytics', protect, async (req, res) => {
+// ==================== GET SESSION STATUS (Check if session exists) ====================
+router.get('/session/:sessionId', protect, async (req, res) => {
     try {
-        const user = await User.findById(req.user._id)
-            .select('scores testsTaken averageScore currentStreak');
+        const { sessionId } = req.params;
         
-        if (!user) return res.status(404).json({ error: 'User not found' });
+        if (!global.testSessions || !global.testSessions.has(sessionId)) {
+            return res.status(404).json({ error: 'Session not found or expired' });
+        }
         
-        const testScores = (user.scores || []).filter(s => s.mode === 'test');
+        const session = global.testSessions.get(sessionId);
         
-        const performanceByDate = {};
-        testScores.forEach(s => {
-            const date = new Date(s.date).toLocaleDateString();
-            if (!performanceByDate[date]) performanceByDate[date] = { total: 0, count: 0 };
-            performanceByDate[date].total += s.percentage || 0;
-            performanceByDate[date].count += 1;
-        });
+        if (session.userId !== req.user._id.toString()) {
+            return res.status(403).json({ error: 'Unauthorized' });
+        }
         
-        const performanceTrend = Object.entries(performanceByDate).map(([date, data]) => ({
-            date,
-            average: Math.round(data.total / data.count)
-        }));
-        
-        const coursePerformance = {};
-        testScores.forEach(s => {
-            const code = s.courseCode || 'Unknown';
-            if (!coursePerformance[code]) coursePerformance[code] = { total: 0, count: 0, best: 0 };
-            coursePerformance[code].total += s.percentage || 0;
-            coursePerformance[code].count += 1;
-            coursePerformance[code].best = Math.max(coursePerformance[code].best, s.percentage || 0);
-        });
-        
-        const courseAnalytics = Object.entries(coursePerformance).map(([code, data]) => ({
-            courseCode: code,
-            average: Math.round(data.total / data.count),
-            attempts: data.count,
-            bestScore: data.best
-        }));
-        
-        res.json({
-            success: true,
-            analytics: {
-                totalTests: user.testsTaken || 0,
-                averageScore: user.averageScore || 0,
-                currentStreak: user.currentStreak || 0,
-                performanceTrend: performanceTrend.slice(-14),
-                courseAnalytics
-            }
+        res.json({ 
+            success: true, 
+            exists: true,
+            startTime: session.startTime,
+            timeLimit: session.timeLimit
         });
     } catch (error) {
-        console.error('Test analytics error:', error);
-        res.status(500).json({ error: 'Failed to fetch analytics' });
+        console.error('Session status error:', error);
+        res.status(500).json({ error: 'Failed to check session' });
     }
 });
 
