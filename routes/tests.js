@@ -9,6 +9,51 @@ const { protect } = require('../middleware/auth');
 
 // ==================== HELPER FUNCTIONS ====================
 
+// Calculate text similarity between two strings (Levenshtein-based)
+function getTextSimilarity(text1, text2) {
+    if (!text1 || !text2) return 0;
+    
+    const s1 = text1.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
+    const s2 = text2.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
+    
+    if (s1 === s2) return 100;
+    if (s1.length === 0 || s2.length === 0) return 0;
+    
+    // Calculate word overlap percentage
+    const words1 = s1.split(/\s+/);
+    const words2 = s2.split(/\s+/);
+    
+    const commonWords = words1.filter(word => words2.includes(word));
+    const similarity = (commonWords.length / Math.max(words1.length, words2.length)) * 100;
+    
+    return similarity;
+}
+
+// Get questions that are similar to a given question (70%+ match)
+function findSimilarQuestions(questionText, allQuestions, threshold = 70) {
+    const similar = [];
+    const normalizedText = questionText.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
+    const words = normalizedText.split(/\s+/);
+    
+    for (const q of allQuestions) {
+        if (!q.text) continue;
+        const qText = q.text.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
+        const qWords = qText.split(/\s+/);
+        
+        // Quick pre-filter: if word count difference is too large, skip
+        if (Math.abs(words.length - qWords.length) > Math.max(words.length, qWords.length) * 0.4) continue;
+        
+        const commonWords = words.filter(w => qWords.includes(w));
+        const similarity = (commonWords.length / Math.max(words.length, qWords.length)) * 100;
+        
+        if (similarity >= threshold) {
+            similar.push(q._id.toString());
+        }
+    }
+    
+    return similar;
+}
+
 // Update leaderboard ranks
 async function updateLeaderboardRanks() {
     try {
@@ -63,10 +108,10 @@ async function checkTestAchievements(user) {
     return newAchievements;
 }
 
-// ==================== GET QUESTIONS (WITH ROTATION - NO REPEATS) ====================
+// ==================== GET QUESTIONS (DEEP ROTATION - NO REPEATS + NO SIMILAR) ====================
 router.post('/questions/rotate', protect, async (req, res) => {
     try {
-        const { courseCode, numberOfQuestions = 30, excludeRecentSessions = 3 } = req.body;
+        const { courseCode, numberOfQuestions = 30, excludeRecentSessions = 3, similarityThreshold = 70 } = req.body;
         
         if (!courseCode) {
             return res.status(400).json({ error: 'Course code required' });
@@ -74,106 +119,189 @@ router.post('/questions/rotate', protect, async (req, res) => {
         
         const userId = req.user._id;
         
+        console.log(`📚 Deep rotation for ${courseCode}, user: ${req.user.username}`);
+        
         // Get or create user test session for this course
         let userSession = await UserTestSession.findOne({ userId, courseCode });
         if (!userSession) {
             userSession = new UserTestSession({ userId, courseCode });
             await userSession.save();
+            console.log(`✅ New session created for ${courseCode}`);
         }
         
-        // Get question IDs used in recent sessions (last 3 sessions)
-        const recentSessionIds = userSession.recentSessionIds.slice(-excludeRecentSessions);
-        const recentlyUsedQuestionIds = [];
-        
-        for (const session of recentSessionIds) {
-            if (session.questionsUsed && session.questionsUsed.length) {
-                recentlyUsedQuestionIds.push(...session.questionsUsed.map(id => id.toString()));
-            }
-        }
-        
-        // Also get all questions ever shown to this user for this course
-        const allShownQuestionIds = userSession.questionHistory.map(h => h.questionId?.toString()).filter(Boolean);
-        
-        // Combine both lists - questions to exclude
-        const excludeIds = [...new Set([...recentlyUsedQuestionIds, ...allShownQuestionIds])];
-        
-        console.log(`📚 Fetching questions for ${courseCode}`);
-        console.log(`   Excluding ${excludeIds.length} previously shown questions`);
-        
-        // Find available questions not recently used
-        let query = {
+        // Get ALL questions for this course (including previously used ones for similarity check)
+        const allQuestions = await Question.find({
             courseCode: courseCode.toUpperCase(),
             mode: 'test',
             isActive: true,
             isApproved: true
-        };
+        });
         
-        // If we have exclude IDs, add condition
-        if (excludeIds.length > 0) {
-            query._id = { $nin: excludeIds.map(id => {
-                try { return new mongoose.Types.ObjectId(id); } catch(e) { return id; }
-            }) };
-        }
+        console.log(`📊 Total questions in bank: ${allQuestions.length}`);
         
-        let availableQuestions = await Question.find(query);
-        
-        console.log(`   Total available questions: ${availableQuestions.length}`);
-        
-        // If not enough questions, fall back to including some from history
-        if (availableQuestions.length < numberOfQuestions) {
-            console.log(`   Not enough fresh questions, falling back to include previously used`);
-            
-            // Reset exclusion - only exclude recent 1 session
-            const justRecentSessionIds = userSession.recentSessionIds.slice(-1);
-            const justRecentQuestionIds = [];
-            for (const session of justRecentSessionIds) {
-                if (session.questionsUsed) {
-                    justRecentQuestionIds.push(...session.questionsUsed.map(id => id.toString()));
-                }
-            }
-            
-            query._id = { $nin: justRecentQuestionIds };
-            availableQuestions = await Question.find(query);
-            console.log(`   After fallback: ${availableQuestions.length} questions`);
-        }
-        
-        // If still not enough, get all questions and prioritize by usage count
-        if (availableQuestions.length < numberOfQuestions) {
-            console.log(`   Still not enough, getting all questions prioritized by usage count`);
-            availableQuestions = await Question.find({ courseCode: courseCode.toUpperCase(), mode: 'test', isActive: true });
-            
-            // Sort by usageCount (least used first)
-            availableQuestions.sort((a, b) => (a.usageCount || 0) - (b.usageCount || 0));
-        }
-        
-        if (availableQuestions.length === 0) {
+        if (allQuestions.length === 0) {
             return res.status(404).json({ error: 'No questions available for this course' });
         }
         
-        // Shuffle and pick required number
-        const shuffled = [...availableQuestions];
+        // STEP 1: Get questions used in recent sessions (exact IDs)
+        const recentSessionIds = userSession.recentSessionIds.slice(-excludeRecentSessions);
+        const recentlyUsedQuestionIds = new Set();
+        
+        for (const session of recentSessionIds) {
+            if (session.questionsUsed && session.questionsUsed.length) {
+                for (const id of session.questionsUsed) {
+                    recentlyUsedQuestionIds.add(id.toString());
+                }
+            }
+        }
+        
+        // STEP 2: Get ALL questions ever shown to this user (for similarity check)
+        const allShownQuestionIds = new Set();
+        const allShownQuestionTexts = [];
+        
+        // Get from questionHistory
+        for (const history of userSession.questionHistory) {
+            if (history.questionId) {
+                const id = history.questionId.toString();
+                allShownQuestionIds.add(id);
+            }
+        }
+        
+        // Get full text of all shown questions for similarity comparison
+        const shownQuestions = allQuestions.filter(q => allShownQuestionIds.has(q._id.toString()));
+        for (const q of shownQuestions) {
+            allShownQuestionTexts.push({
+                id: q._id.toString(),
+                text: q.text
+            });
+        }
+        
+        console.log(`   📌 Recently used (exact): ${recentlyUsedQuestionIds.size} questions`);
+        console.log(`   📌 All previously shown: ${allShownQuestionIds.size} questions`);
+        
+        // STEP 3: Filter questions - exclude exact matches AND similar matches
+        const availableQuestions = [];
+        const similarQuestionIds = new Set();
+        
+        for (const q of allQuestions) {
+            const qId = q._id.toString();
+            
+            // Skip if exactly used recently
+            if (recentlyUsedQuestionIds.has(qId)) {
+                continue;
+            }
+            
+            // Check similarity with previously shown questions
+            let isSimilar = false;
+            for (const shown of allShownQuestionTexts) {
+                // Skip if it's the same question
+                if (shown.id === qId) continue;
+                
+                const similarity = getTextSimilarity(q.text, shown.text);
+                if (similarity >= similarityThreshold) {
+                    isSimilar = true;
+                    similarQuestionIds.add(qId);
+                    break;
+                }
+            }
+            
+            if (!isSimilar) {
+                availableQuestions.push(q);
+            }
+        }
+        
+        console.log(`   🚫 Similar questions excluded: ${similarQuestionIds.size}`);
+        console.log(`   ✅ Available fresh questions: ${availableQuestions.length}`);
+        
+        // STEP 4: If not enough questions, gradually lower the threshold
+        let selectedQuestions = [];
+        let usedThreshold = similarityThreshold;
+        
+        if (availableQuestions.length < numberOfQuestions) {
+            console.log(`   ⚠️ Not enough fresh questions. Lowering similarity threshold...`);
+            
+            // Try with lower thresholds
+            const thresholds = [60, 50, 40, 30, 20, 10, 0];
+            let fallbackQuestions = [];
+            
+            for (const threshold of thresholds) {
+                const tempAvailable = [];
+                for (const q of allQuestions) {
+                    const qId = q._id.toString();
+                    if (recentlyUsedQuestionIds.has(qId)) continue;
+                    
+                    let isSimilar = false;
+                    for (const shown of allShownQuestionTexts) {
+                        if (shown.id === qId) continue;
+                        const similarity = getTextSimilarity(q.text, shown.text);
+                        if (similarity >= threshold) {
+                            isSimilar = true;
+                            break;
+                        }
+                    }
+                    
+                    if (!isSimilar) {
+                        tempAvailable.push(q);
+                    }
+                }
+                
+                console.log(`      Threshold ${threshold}%: ${tempAvailable.length} questions available`);
+                
+                if (tempAvailable.length >= numberOfQuestions) {
+                    fallbackQuestions = tempAvailable;
+                    usedThreshold = threshold;
+                    break;
+                } else if (tempAvailable.length > fallbackQuestions.length) {
+                    fallbackQuestions = tempAvailable;
+                    usedThreshold = threshold;
+                }
+            }
+            
+            // If still not enough, use all questions except exact recent ones
+            if (fallbackQuestions.length < numberOfQuestions) {
+                console.log(`   ⚠️ Still not enough. Using all questions (except exact recent ones)`);
+                fallbackQuestions = allQuestions.filter(q => !recentlyUsedQuestionIds.has(q._id.toString()));
+                usedThreshold = 0;
+            }
+            
+            selectedQuestions = fallbackQuestions;
+            console.log(`   ✅ Using ${selectedQuestions.length} questions with threshold ${usedThreshold}%`);
+        } else {
+            selectedQuestions = availableQuestions;
+        }
+        
+        if (selectedQuestions.length < numberOfQuestions) {
+            return res.status(404).json({ 
+                error: `Not enough unique questions. Available: ${selectedQuestions.length}, Required: ${numberOfQuestions}`,
+                available: selectedQuestions.length,
+                required: numberOfQuestions
+            });
+        }
+        
+        // STEP 5: Shuffle and pick the required number
+        const shuffled = [...selectedQuestions];
         for (let i = shuffled.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
             [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
         }
         
-        const selectedQuestions = shuffled.slice(0, numberOfQuestions);
+        const pickedQuestions = shuffled.slice(0, numberOfQuestions);
         
-        // Get course settings
+        // STEP 6: Get course settings
         const courseDetail = await Question.findOne({ courseCode: courseCode.toUpperCase() })
             .select('courseName');
         
         const settings = {
             required: numberOfQuestions,
-            timeLimit: Math.max(15, Math.ceil(numberOfQuestions * 1.2)) // 1.2 minutes per question
+            timeLimit: 15 // Default fallback, will be overridden by frontend
         };
         
-        // Format questions for response (exclude correct answer for frontend)
-        const formattedQuestions = selectedQuestions.map(q => ({
+        // STEP 7: Format questions for response
+        const formattedQuestions = pickedQuestions.map(q => ({
             _id: q._id,
             text: q.text,
             options: q.options,
-            correctOption: q.correctOption, // Keep for backend validation
+            correctOption: q.correctOption,
             hint: q.hint || null,
             explanation: q.explanation || null,
             difficulty: q.difficulty
@@ -182,35 +310,47 @@ router.post('/questions/rotate', protect, async (req, res) => {
         // Generate a unique session ID
         const sessionId = Date.now() + '_' + Math.random().toString(36).substring(2, 15);
         
-        // Store this session's question IDs in user session (will save after test completion)
-        const sessionData = {
-            sessionId,
-            questionIds: selectedQuestions.map(q => q._id),
-            questionsData: formattedQuestions
-        };
-        
-        // Also store in temporary cache (can use Redis or simple memory)
-        // For now, store in global object (will be cleared on server restart)
+        // Store session data in global cache
         if (!global.testSessions) global.testSessions = new Map();
         global.testSessions.set(sessionId, {
             userId: userId.toString(),
             courseCode,
-            questionIds: selectedQuestions.map(q => q._id.toString()),
-            answers: new Array(selectedQuestions.length).fill(null),
+            questionIds: pickedQuestions.map(q => q._id.toString()),
+            answers: new Array(numberOfQuestions).fill(null),
             startTime: Date.now(),
             timeLimit: settings.timeLimit
         });
+        
+        // Store question IDs in user session for future tracking (will be saved after completion)
+        const sessionData = {
+            sessionId,
+            questionIds: pickedQuestions.map(q => q._id),
+            questionsData: formattedQuestions
+        };
+        
+        // Also update user session immediately so we can track even if test isn't completed
+        // But we only add to history after completion to avoid blocking questions prematurely
+        
+        console.log(`✅ Session ${sessionId} created with ${pickedQuestions.length} unique questions`);
+        console.log(`   Used similarity threshold: ${usedThreshold}%`);
         
         res.json({
             success: true,
             sessionId,
             questions: formattedQuestions,
             settings,
-            courseName: courseDetail?.courseName || courseCode
+            courseName: courseDetail?.courseName || courseCode,
+            stats: {
+                totalInBank: allQuestions.length,
+                excludedExact: recentlyUsedQuestionIds.size,
+                excludedSimilar: similarQuestionIds.size,
+                availableFresh: selectedQuestions.length,
+                usedThreshold: usedThreshold
+            }
         });
         
     } catch (error) {
-        console.error('Question rotation error:', error);
+        console.error('Deep rotation error:', error);
         res.status(500).json({ error: 'Failed to load questions: ' + error.message });
     }
 });
@@ -257,7 +397,6 @@ router.post('/session/start', protect, async (req, res) => {
         
         const session = global.testSessions.get(sessionId);
         
-        // Verify session belongs to this user
         if (session.userId !== req.user._id.toString()) {
             return res.status(403).json({ error: 'Unauthorized' });
         }
@@ -288,11 +427,11 @@ router.post('/session/submit', protect, async (req, res) => {
         
         console.log(`🧪 Test submission: ${req.user.username} - ${courseCode}`, { correct, total, pct });
         
-        // Get session from cache
-        if (!global.testSessions || !global.testSessions.has(sessionId)) {
-            console.log('⚠️ Session not found in cache, but continuing with submission');
-        } else {
+        // Get session from cache to get question IDs
+        let questionIds = [];
+        if (global.testSessions && global.testSessions.has(sessionId)) {
             const session = global.testSessions.get(sessionId);
+            questionIds = session.questionIds || [];
             global.testSessions.delete(sessionId);
         }
         
@@ -368,29 +507,39 @@ router.post('/session/submit', protect, async (req, res) => {
         
         user.lastActive = new Date();
         
-        // Update question usage stats in Question model
-        if (answers && answers.length) {
-            // We need to know which questions were used in this session
-            // For now, we'll update based on session data if available
-            console.log(`📊 Updating question usage stats for ${total} questions`);
-        }
-        
-        // Check achievements
-        const newAchievements = await checkTestAchievements(user);
-        
-        await user.save();
-        
-        // Update user test session with recent session info
-        const sessionRecord = {
-            sessionId: sessionId,
-            sessionDate: new Date(),
-            questionsUsed: [] // We'll populate if we have question IDs
-        };
-        
-        userTestSession.recentSessionIds.push(sessionRecord);
-        // Keep only last 5 sessions
-        if (userTestSession.recentSessionIds.length > 5) {
-            userTestSession.recentSessionIds = userTestSession.recentSessionIds.slice(-5);
+        // Save question usage to user session history (for future rotation)
+        // Only add if we have question IDs
+        if (questionIds.length > 0) {
+            // Add to question history
+            for (const qId of questionIds) {
+                const qIdStr = qId.toString();
+                // Check if already in history
+                const existing = userTestSession.questionHistory.find(h => 
+                    h.questionId && h.questionId.toString() === qIdStr
+                );
+                if (!existing) {
+                    userTestSession.questionHistory.push({
+                        questionId: qId,
+                        shownAt: new Date(),
+                        sessionId: sessionId
+                    });
+                }
+            }
+            
+            // Add to recent sessions
+            const sessionRecord = {
+                sessionId: sessionId,
+                sessionDate: new Date(),
+                questionsUsed: questionIds
+            };
+            
+            userTestSession.recentSessionIds.push(sessionRecord);
+            // Keep only last 5 sessions
+            if (userTestSession.recentSessionIds.length > 5) {
+                userTestSession.recentSessionIds = userTestSession.recentSessionIds.slice(-5);
+            }
+            
+            console.log(`📊 Saved ${questionIds.length} questions to user history for ${courseCode}`);
         }
         
         userTestSession.lastTestDate = new Date();
@@ -405,6 +554,13 @@ router.post('/session/submit', protect, async (req, res) => {
         }
         
         await userTestSession.save();
+        await user.save();
+        
+        // Check achievements
+        const newAchievements = await checkTestAchievements(user);
+        if (newAchievements.length > 0) {
+            await user.save();
+        }
         
         // Create notification
         let notificationMessage = '';
@@ -506,7 +662,7 @@ router.get('/history', protect, async (req, res) => {
     }
 });
 
-// ==================== GET SESSION STATUS (Check if session exists) ====================
+// ==================== GET SESSION STATUS ====================
 router.get('/session/:sessionId', protect, async (req, res) => {
     try {
         const { sessionId } = req.params;
