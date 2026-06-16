@@ -9,7 +9,7 @@ const { protect } = require('../middleware/auth');
 
 // ==================== HELPER FUNCTIONS ====================
 
-// Calculate text similarity between two strings (Levenshtein-based)
+// Calculate text similarity between two strings (word overlap percentage)
 function getTextSimilarity(text1, text2) {
     if (!text1 || !text2) return 0;
     
@@ -19,7 +19,6 @@ function getTextSimilarity(text1, text2) {
     if (s1 === s2) return 100;
     if (s1.length === 0 || s2.length === 0) return 0;
     
-    // Calculate word overlap percentage
     const words1 = s1.split(/\s+/);
     const words2 = s2.split(/\s+/);
     
@@ -27,31 +26,6 @@ function getTextSimilarity(text1, text2) {
     const similarity = (commonWords.length / Math.max(words1.length, words2.length)) * 100;
     
     return similarity;
-}
-
-// Get questions that are similar to a given question (70%+ match)
-function findSimilarQuestions(questionText, allQuestions, threshold = 70) {
-    const similar = [];
-    const normalizedText = questionText.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
-    const words = normalizedText.split(/\s+/);
-    
-    for (const q of allQuestions) {
-        if (!q.text) continue;
-        const qText = q.text.toLowerCase().replace(/[^a-zA-Z0-9\s]/g, '').trim();
-        const qWords = qText.split(/\s+/);
-        
-        // Quick pre-filter: if word count difference is too large, skip
-        if (Math.abs(words.length - qWords.length) > Math.max(words.length, qWords.length) * 0.4) continue;
-        
-        const commonWords = words.filter(w => qWords.includes(w));
-        const similarity = (commonWords.length / Math.max(words.length, qWords.length)) * 100;
-        
-        if (similarity >= threshold) {
-            similar.push(q._id.toString());
-        }
-    }
-    
-    return similar;
 }
 
 // Update leaderboard ranks
@@ -194,7 +168,6 @@ router.post('/questions/rotate', protect, async (req, res) => {
             // Check similarity with previously shown questions
             let isSimilar = false;
             for (const shown of allShownQuestionTexts) {
-                // Skip if it's the same question
                 if (shown.id === qId) continue;
                 
                 const similarity = getTextSimilarity(q.text, shown.text);
@@ -220,7 +193,6 @@ router.post('/questions/rotate', protect, async (req, res) => {
         if (availableQuestions.length < numberOfQuestions) {
             console.log(`   ⚠️ Not enough fresh questions. Lowering similarity threshold...`);
             
-            // Try with lower thresholds
             const thresholds = [60, 50, 40, 30, 20, 10, 0];
             let fallbackQuestions = [];
             
@@ -257,7 +229,6 @@ router.post('/questions/rotate', protect, async (req, res) => {
                 }
             }
             
-            // If still not enough, use all questions except exact recent ones
             if (fallbackQuestions.length < numberOfQuestions) {
                 console.log(`   ⚠️ Still not enough. Using all questions (except exact recent ones)`);
                 fallbackQuestions = allQuestions.filter(q => !recentlyUsedQuestionIds.has(q._id.toString()));
@@ -293,7 +264,7 @@ router.post('/questions/rotate', protect, async (req, res) => {
         
         const settings = {
             required: numberOfQuestions,
-            timeLimit: 15 // Default fallback, will be overridden by frontend
+            timeLimit: 15 // Default fallback, will be overridden by frontend from course settings
         };
         
         // STEP 7: Format questions for response
@@ -320,16 +291,6 @@ router.post('/questions/rotate', protect, async (req, res) => {
             startTime: Date.now(),
             timeLimit: settings.timeLimit
         });
-        
-        // Store question IDs in user session for future tracking (will be saved after completion)
-        const sessionData = {
-            sessionId,
-            questionIds: pickedQuestions.map(q => q._id),
-            questionsData: formattedQuestions
-        };
-        
-        // Also update user session immediately so we can track even if test isn't completed
-        // But we only add to history after completion to avoid blocking questions prematurely
         
         console.log(`✅ Session ${sessionId} created with ${pickedQuestions.length} unique questions`);
         console.log(`   Used similarity threshold: ${usedThreshold}%`);
@@ -390,7 +351,6 @@ router.post('/session/start', protect, async (req, res) => {
             return res.status(400).json({ error: 'Session ID and course code required' });
         }
         
-        // Get session from global cache
         if (!global.testSessions || !global.testSessions.has(sessionId)) {
             return res.status(404).json({ error: 'Session not found. Please start a new test.' });
         }
@@ -427,7 +387,6 @@ router.post('/session/submit', protect, async (req, res) => {
         
         console.log(`🧪 Test submission: ${req.user.username} - ${courseCode}`, { correct, total, pct });
         
-        // Get session from cache to get question IDs
         let questionIds = [];
         if (global.testSessions && global.testSessions.has(sessionId)) {
             const session = global.testSessions.get(sessionId);
@@ -438,13 +397,11 @@ router.post('/session/submit', protect, async (req, res) => {
         const user = await User.findById(req.user._id);
         if (!user) return res.status(404).json({ error: 'User not found' });
         
-        // Get or create user test session for tracking
         let userTestSession = await UserTestSession.findOne({ userId: user._id, courseCode });
         if (!userTestSession) {
             userTestSession = new UserTestSession({ userId: user._id, courseCode });
         }
         
-        // Update user stats
         if (!user.scores) user.scores = [];
         
         const newScore = {
@@ -463,7 +420,6 @@ router.post('/session/submit', protect, async (req, res) => {
         user.testsTaken = (user.testsTaken || 0) + 1;
         user.totalStudyTime = (user.totalStudyTime || 0) + Math.floor((timeSpent || 0) / 1000);
         
-        // Save to Score model
         try {
             await Score.create({
                 user: user._id,
@@ -479,7 +435,6 @@ router.post('/session/submit', protect, async (req, res) => {
             console.error('Score model save error:', scoreError.message);
         }
         
-        // Update average score
         if (user.scores.length > 0) {
             const sum = user.scores.reduce((total, s) => total + (s.percentage || 0), 0);
             user.averageScore = Math.round(sum / user.scores.length);
@@ -507,13 +462,10 @@ router.post('/session/submit', protect, async (req, res) => {
         
         user.lastActive = new Date();
         
-        // Save question usage to user session history (for future rotation)
-        // Only add if we have question IDs
+        // Save question usage to user session history
         if (questionIds.length > 0) {
-            // Add to question history
             for (const qId of questionIds) {
                 const qIdStr = qId.toString();
-                // Check if already in history
                 const existing = userTestSession.questionHistory.find(h => 
                     h.questionId && h.questionId.toString() === qIdStr
                 );
@@ -526,7 +478,6 @@ router.post('/session/submit', protect, async (req, res) => {
                 }
             }
             
-            // Add to recent sessions
             const sessionRecord = {
                 sessionId: sessionId,
                 sessionDate: new Date(),
@@ -534,7 +485,6 @@ router.post('/session/submit', protect, async (req, res) => {
             };
             
             userTestSession.recentSessionIds.push(sessionRecord);
-            // Keep only last 5 sessions
             if (userTestSession.recentSessionIds.length > 5) {
                 userTestSession.recentSessionIds = userTestSession.recentSessionIds.slice(-5);
             }
@@ -546,7 +496,6 @@ router.post('/session/submit', protect, async (req, res) => {
         userTestSession.totalAttempts = (userTestSession.totalAttempts || 0) + 1;
         userTestSession.totalQuestionsAnswered = (userTestSession.totalQuestionsAnswered || 0) + total;
         
-        // Update average score for this course
         const courseScores = user.scores.filter(s => s.courseCode === courseCode);
         if (courseScores.length > 0) {
             const courseSum = courseScores.reduce((sum, s) => sum + (s.percentage || 0), 0);
@@ -556,13 +505,11 @@ router.post('/session/submit', protect, async (req, res) => {
         await userTestSession.save();
         await user.save();
         
-        // Check achievements
         const newAchievements = await checkTestAchievements(user);
         if (newAchievements.length > 0) {
             await user.save();
         }
         
-        // Create notification
         let notificationMessage = '';
         let notificationType = 'success';
         
@@ -589,7 +536,6 @@ router.post('/session/submit', protect, async (req, res) => {
             console.error('Notification creation failed:', notifError.message);
         }
         
-        // Update leaderboard
         await updateLeaderboardRanks();
         
         res.json({ 
@@ -686,6 +632,41 @@ router.get('/session/:sessionId', protect, async (req, res) => {
     } catch (error) {
         console.error('Session status error:', error);
         res.status(500).json({ error: 'Failed to check session' });
+    }
+});
+
+// ==================== GET AVAILABLE QUESTIONS COUNT ====================
+router.get('/questions/available/:courseCode', protect, async (req, res) => {
+    try {
+        const { courseCode } = req.params;
+        const userId = req.user._id;
+        
+        // Get user session to check previously used questions
+        const userSession = await UserTestSession.findOne({ userId, courseCode });
+        
+        // Get all questions
+        const allQuestions = await Question.find({
+            courseCode: courseCode.toUpperCase(),
+            mode: 'test',
+            isActive: true,
+            isApproved: true
+        });
+        
+        let usedCount = 0;
+        if (userSession) {
+            usedCount = userSession.questionHistory.length;
+        }
+        
+        res.json({
+            success: true,
+            total: allQuestions.length,
+            used: usedCount,
+            available: Math.max(0, allQuestions.length - usedCount),
+            recentlyUsed: userSession?.recentSessionIds?.length || 0
+        });
+    } catch (error) {
+        console.error('Available questions error:', error);
+        res.status(500).json({ error: 'Failed to get available questions count' });
     }
 });
 
