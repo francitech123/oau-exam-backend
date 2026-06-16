@@ -15,17 +15,18 @@ const questionSchema = new mongoose.Schema({
     isActive: { type: Boolean, default: true },
     createdAt: { type: Date, default: Date.now },
     
-    // NEW: Tracking for question usage across sessions
-    usageCount: { type: Number, default: 0 }, // Total times used
-    lastUsedAt: { type: Date, default: null }, // Last time this question was used
-    averageScore: { type: Number, default: 0 }, // Average score for this question
-    timesCorrect: { type: Number, default: 0 }, // Times answered correctly
-    timesIncorrect: { type: Number, default: 0 } // Times answered incorrectly
+    // Tracking for question usage across sessions
+    usageCount: { type: Number, default: 0 },
+    lastUsedAt: { type: Date, default: null },
+    averageScore: { type: Number, default: 0 },
+    timesCorrect: { type: Number, default: 0 },
+    timesIncorrect: { type: Number, default: 0 }
 });
 
 // Indexes for efficient querying
 questionSchema.index({ courseCode: 1, mode: 1 });
+questionSchema.index({ courseCode: 1, mode: 1, isActive: 1, isApproved: 1 });
 questionSchema.index({ text: 'text' });
-questionSchema.index({ usageCount: 1, lastUsedAt: 1 }); // For rotating questions
+questionSchema.index({ usageCount: 1, lastUsedAt: 1 });
 
 module.exports = mongoose.model('Question', questionSchema);
