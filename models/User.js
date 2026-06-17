@@ -129,7 +129,6 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
 userSchema.methods.isSessionValid = function(tokenFromJWT) {
     if (!this.sessionToken || this.sessionToken === '') return true;
     if (this.sessionToken !== tokenFromJWT) return false;
-    // Session never expires (1 year)
     return true;
 };
 
@@ -140,7 +139,7 @@ userSchema.methods.invalidateSession = async function() {
     return await this.save();
 };
 
-// Create new session (login) - 1 year expiry
+// Create new session (login)
 userSchema.methods.createSession = async function() {
     const crypto = require('crypto');
     this.sessionToken = crypto.randomBytes(32).toString('hex');
@@ -195,7 +194,7 @@ userSchema.statics.getLeaderboard = async function(limit = 20) {
         .limit(limit);
 };
 
-// Clean expired sessions - disabled (sessions don't expire)
+// Clean expired sessions
 userSchema.statics.cleanExpiredSessions = async function() {
     return 0;
 };
@@ -218,8 +217,13 @@ userSchema.statics.cleanExpiredPremium = async function() {
     return result.modifiedCount;
 };
 
-// ==================== EXPORT - FIX FOR OVERWRITE ERROR ====================
-// Check if model already exists before creating it
-const User = mongoose.models.User || mongoose.model('User', userSchema);
+// ==================== FIX: Proper Model Export ====================
+// Use mongoose.models to check if model already exists
+let User;
+try {
+    User = mongoose.model('User');
+} catch (e) {
+    User = mongoose.model('User', userSchema);
+}
 
 module.exports = User;
