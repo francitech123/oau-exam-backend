@@ -2,7 +2,6 @@ const mongoose = require('mongoose');
 const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
-    // ==================== BASIC INFO ====================
     fullName: { type: String, required: true },
     username: { type: String, required: true, unique: true },
     email: { type: String, unique: true, sparse: true },
@@ -14,24 +13,20 @@ const userSchema = new mongoose.Schema({
     hasProfilePicture: { type: Boolean, default: false },
     isAdmin: { type: Boolean, default: false },
 
-    // ==================== PREMIUM FIELDS ====================
     isPremium: { type: Boolean, default: false },
     premiumExpiry: { type: Date },
     premiumPlan: { type: String, default: '' },
     premiumActivatedAt: { type: Date },
     
-    // ==================== SESSION MANAGEMENT ====================
     sessionToken: { type: String, default: '' },
     sessionExpiry: { type: Date, default: null },
     lastActive: { type: Date, default: null },
     lastLogin: { type: Date, default: null },
 
-    // ==================== VERIFICATION FIELDS ====================
     verificationCode: { type: String, default: '' },
     verificationCodeExpiry: { type: Date, default: null },
     pendingSessionToken: { type: String, default: '' },
 
-    // ==================== STATS ====================
     examsTaken: { type: Number, default: 0 },
     testsTaken: { type: Number, default: 0 },
     currentStreak: { type: Number, default: 0 },
@@ -40,19 +35,15 @@ const userSchema = new mongoose.Schema({
     leaderboardRank: { type: Number, default: 0 },
     averageScore: { type: Number, default: 0 },
 
-    // ==================== REFERRAL ====================
     referralCount: { type: Number, default: 0 },
     referralLink: { type: String, default: '' },
 
-    // ==================== LOCATION ====================
     ipAddress: { type: String, default: '' },
     postalCode: { type: String, default: '' },
 
-    // ==================== SECURITY ====================
     securityQuestion: { type: String, default: '' },
     securityAnswer: { type: String, default: '' },
 
-    // ==================== SCORES ====================
     scores: [{
         course: { type: String },
         courseCode: { type: String },
@@ -65,7 +56,6 @@ const userSchema = new mongoose.Schema({
         date: { type: Date, default: Date.now }
     }],
 
-    // ==================== ACHIEVEMENTS ====================
     achievements: [{
         title: { type: String },
         description: { type: String },
@@ -73,7 +63,6 @@ const userSchema = new mongoose.Schema({
         dateEarned: { type: Date, default: Date.now }
     }],
 
-    // ==================== PREFERENCES ====================
     preferences: {
         darkMode: { type: Boolean, default: false },
         emailNotifications: { type: Boolean, default: true },
@@ -81,30 +70,21 @@ const userSchema = new mongoose.Schema({
         studyReminderTime: { type: String, default: '' }
     },
 
-    // ==================== STUDY GOALS ====================
     studyGoals: {
         dailyQuestions: { type: Number, default: 0 },
         weeklyExams: { type: Number, default: 0 },
         targetScore: { type: Number, default: 70 }
     },
 
-    // ==================== TIMESTAMPS ====================
     createdAt: { type: Date, default: Date.now }
 });
 
-// ==================== INDEXES ====================
 userSchema.index({ username: 1 });
 userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
-userSchema.index({ leaderboardRank: 1 });
-userSchema.index({ examsTaken: -1 });
-userSchema.index({ isPremium: 1 });
-userSchema.index({ premiumExpiry: 1 });
 
-// ==================== PRE-SAVE HOOK: Hash Password ====================
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) return next();
-    
     try {
         const salt = await bcrypt.genSalt(12);
         this.password = await bcrypt.hash(this.password, salt);
@@ -114,9 +94,6 @@ userSchema.pre('save', async function(next) {
     }
 });
 
-// ==================== INSTANCE METHODS ====================
-
-// Compare password
 userSchema.methods.comparePassword = async function(candidatePassword) {
     try {
         return await bcrypt.compare(candidatePassword, this.password);
@@ -125,21 +102,18 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
     }
 };
 
-// Check if session is valid
 userSchema.methods.isSessionValid = function(tokenFromJWT) {
     if (!this.sessionToken || this.sessionToken === '') return true;
     if (this.sessionToken !== tokenFromJWT) return false;
     return true;
 };
 
-// Invalidate session (logout)
 userSchema.methods.invalidateSession = async function() {
     this.sessionToken = '';
     this.sessionExpiry = null;
     return await this.save();
 };
 
-// Create new session (login)
 userSchema.methods.createSession = async function() {
     const crypto = require('crypto');
     this.sessionToken = crypto.randomBytes(32).toString('hex');
@@ -149,7 +123,6 @@ userSchema.methods.createSession = async function() {
     return await this.save();
 };
 
-// Extend session
 userSchema.methods.extendSession = async function() {
     this.lastActive = new Date();
     if (this.sessionExpiry) {
@@ -158,14 +131,12 @@ userSchema.methods.extendSession = async function() {
     return await this.save();
 };
 
-// Check if premium is active
 userSchema.methods.isPremiumActive = function() {
     if (!this.isPremium) return false;
     if (!this.premiumExpiry) return false;
     return new Date() < new Date(this.premiumExpiry);
 };
 
-// Get premium days remaining
 userSchema.methods.getPremiumDaysLeft = function() {
     if (!this.isPremiumActive()) return 0;
     const now = new Date();
@@ -174,9 +145,6 @@ userSchema.methods.getPremiumDaysLeft = function() {
     return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 };
 
-// ==================== STATIC METHODS ====================
-
-// Find by username or email
 userSchema.statics.findByLogin = async function(login) {
     return await this.findOne({
         $or: [
@@ -186,7 +154,6 @@ userSchema.statics.findByLogin = async function(login) {
     });
 };
 
-// Get top users by exams taken
 userSchema.statics.getLeaderboard = async function(limit = 20) {
     return await this.find()
         .select('fullName username faculty level examsTaken currentStreak profilePicture isPremium')
@@ -194,12 +161,10 @@ userSchema.statics.getLeaderboard = async function(limit = 20) {
         .limit(limit);
 };
 
-// Clean expired sessions
 userSchema.statics.cleanExpiredSessions = async function() {
     return 0;
 };
 
-// Clean expired premium subscriptions
 userSchema.statics.cleanExpiredPremium = async function() {
     const result = await this.updateMany(
         { 
@@ -217,13 +182,6 @@ userSchema.statics.cleanExpiredPremium = async function() {
     return result.modifiedCount;
 };
 
-// ==================== FIX: Proper Model Export ====================
-// Use mongoose.models to check if model already exists
-let User;
-try {
-    User = mongoose.model('User');
-} catch (e) {
-    User = mongoose.model('User', userSchema);
-}
-
+// ==================== FIXED EXPORT ====================
+const User = mongoose.model('User', userSchema);
 module.exports = User;
