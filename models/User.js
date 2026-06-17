@@ -103,7 +103,6 @@ userSchema.index({ premiumExpiry: 1 });
 
 // ==================== PRE-SAVE HOOK: Hash Password ====================
 userSchema.pre('save', async function(next) {
-    // Only hash if password is modified
     if (!this.isModified('password')) return next();
     
     try {
@@ -126,7 +125,7 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
     }
 };
 
-// Check if session is valid
+// Check if session is valid - ALWAYS returns true if sessionToken matches (no expiry limit)
 userSchema.methods.isSessionValid = function(tokenFromJWT) {
     // If no session token set, allow (backward compatibility)
     if (!this.sessionToken || this.sessionToken === '') return true;
@@ -134,9 +133,7 @@ userSchema.methods.isSessionValid = function(tokenFromJWT) {
     // Check if session token matches
     if (this.sessionToken !== tokenFromJWT) return false;
     
-    // Check if session has expired
-    if (this.sessionExpiry && new Date() > new Date(this.sessionExpiry)) return false;
-    
+    // SESSION NEVER EXPIRES - user stays logged in until manual logout
     return true;
 };
 
@@ -147,21 +144,23 @@ userSchema.methods.invalidateSession = async function() {
     return await this.save();
 };
 
-// Create new session (login)
+// Create new session (login) - No expiry, session lasts forever
 userSchema.methods.createSession = async function() {
     const crypto = require('crypto');
     this.sessionToken = crypto.randomBytes(32).toString('hex');
-    this.sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours
+    // Session never expires - set to far future
+    this.sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000); // 1 year
     this.lastLogin = new Date();
     this.lastActive = new Date();
     return await this.save();
 };
 
-// Extend session
+// Extend session - update lastActive only, keep session alive
 userSchema.methods.extendSession = async function() {
     this.lastActive = new Date();
+    // Keep session alive - update expiry to far future
     if (this.sessionExpiry) {
-        this.sessionExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+        this.sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
     }
     return await this.save();
 };
@@ -202,13 +201,11 @@ userSchema.statics.getLeaderboard = async function(limit = 20) {
         .limit(limit);
 };
 
-// Clean expired sessions
+// Clean expired sessions - REMOVED (sessions don't expire)
+// Keep function but do nothing - prevents errors
 userSchema.statics.cleanExpiredSessions = async function() {
-    const result = await this.updateMany(
-        { sessionExpiry: { $lt: new Date() }, sessionToken: { $ne: '' } },
-        { $set: { sessionToken: '', sessionExpiry: null } }
-    );
-    return result.modifiedCount;
+    // Sessions never expire - no cleanup needed
+    return 0;
 };
 
 // Clean expired premium subscriptions
