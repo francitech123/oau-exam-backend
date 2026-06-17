@@ -125,15 +125,11 @@ userSchema.methods.comparePassword = async function(candidatePassword) {
     }
 };
 
-// Check if session is valid - ALWAYS returns true if sessionToken matches (no expiry limit)
+// Check if session is valid
 userSchema.methods.isSessionValid = function(tokenFromJWT) {
-    // If no session token set, allow (backward compatibility)
     if (!this.sessionToken || this.sessionToken === '') return true;
-    
-    // Check if session token matches
     if (this.sessionToken !== tokenFromJWT) return false;
-    
-    // SESSION NEVER EXPIRES - user stays logged in until manual logout
+    // Session never expires (1 year)
     return true;
 };
 
@@ -144,21 +140,19 @@ userSchema.methods.invalidateSession = async function() {
     return await this.save();
 };
 
-// Create new session (login) - No expiry, session lasts forever
+// Create new session (login) - 1 year expiry
 userSchema.methods.createSession = async function() {
     const crypto = require('crypto');
     this.sessionToken = crypto.randomBytes(32).toString('hex');
-    // Session never expires - set to far future
-    this.sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000); // 1 year
+    this.sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
     this.lastLogin = new Date();
     this.lastActive = new Date();
     return await this.save();
 };
 
-// Extend session - update lastActive only, keep session alive
+// Extend session
 userSchema.methods.extendSession = async function() {
     this.lastActive = new Date();
-    // Keep session alive - update expiry to far future
     if (this.sessionExpiry) {
         this.sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
     }
@@ -201,10 +195,8 @@ userSchema.statics.getLeaderboard = async function(limit = 20) {
         .limit(limit);
 };
 
-// Clean expired sessions - REMOVED (sessions don't expire)
-// Keep function but do nothing - prevents errors
+// Clean expired sessions - disabled (sessions don't expire)
 userSchema.statics.cleanExpiredSessions = async function() {
-    // Sessions never expire - no cleanup needed
     return 0;
 };
 
@@ -226,4 +218,8 @@ userSchema.statics.cleanExpiredPremium = async function() {
     return result.modifiedCount;
 };
 
-module.exports = mongoose.model('User', userSchema);
+// ==================== EXPORT - FIX FOR OVERWRITE ERROR ====================
+// Check if model already exists before creating it
+const User = mongoose.models.User || mongoose.model('User', userSchema);
+
+module.exports = User;
