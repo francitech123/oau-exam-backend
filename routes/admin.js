@@ -233,7 +233,7 @@ const checkPayment = async (req, res, next) => {
         const user = await User.findById(req.user._id);
         if (!user || user.paymentStatus !== 'active' || (user.paymentExpiry && new Date() > user.paymentExpiry)) {
             return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
-        }
+        } 
         next();
     } catch (error) {
         return res.status(402).json({ error: 'Payment required', message: 'Please subscribe to access this feature' });
@@ -442,6 +442,36 @@ router.put('/courses/bulk-timer', async (req, res) => {
         const result = await Course.updateMany({ code: { $in: courseCodes.map(c => c.toUpperCase()) } }, field);
         res.json({ success: true, modified: result.modifiedCount });
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+// ==================== TOGGLE USER PREMIUM ====================
+router.put('/users/:id/toggle-premium', protect, requireCEO, async (req, res) => {
+    try {
+        const { enable } = req.body;
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        
+        user.isPremium = enable;
+        
+        // If enabling, set expiry to 1 year from now
+        if (enable) {
+            const expiryDate = new Date();
+            expiryDate.setFullYear(expiryDate.getFullYear() + 1);
+            user.premiumExpiry = expiryDate;
+        } else {
+            user.premiumExpiry = null;
+        }
+        
+        await user.save();
+        res.json({ 
+            success: true, 
+            message: `Premium ${enable ? 'enabled' : 'disabled'} for ${user.username}`,
+            isPremium: user.isPremium,
+            premiumExpiry: user.premiumExpiry
+        });
+    } catch (error) {
+        console.error('Toggle premium error:', error);
+        res.status(500).json({ error: error.message });
+    }
 });
 
 router.delete('/courses/:code', async (req, res) => {
