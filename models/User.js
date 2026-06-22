@@ -16,13 +16,16 @@ const userSchema = new mongoose.Schema({
     // ==================== PREMIUM FIELDS ====================
     isPremium: { type: Boolean, default: false },
     premiumExpiry: { type: Date },
-    premiumPlan: { type: String, default: '' },
+    premiumPlan: { type: String, default: '' }, // 'semester', 'full_session', 'trial'
     premiumActivatedAt: { type: Date },
+    planType: { type: String, default: 'free' }, // 'free', 'premium', 'trial'
+    freeCoursesTaken: { type: [String], default: [] }, // Track free courses used
     
     // ==================== COUPON FIELDS ====================
-    couponCode: { type: String, default: '' },        // Which coupon code was used
-    couponUsedAt: { type: Date, default: null },      // When it was used
-    couponPlan: { type: String, default: '' },        // 'semester' or 'full_session'
+    couponCode: { type: String, default: '' },
+    couponUsedAt: { type: Date, default: null },
+    couponPlan: { type: String, default: '' },
+    usedCouponCode: { type: String, default: '' }, // Alias for couponCode
     
     // ==================== SESSION FIELDS ====================
     sessionToken: { type: String, default: '' },
@@ -91,10 +94,15 @@ const userSchema = new mongoose.Schema({
 userSchema.index({ username: 1 });
 userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
-userSchema.index({ couponCode: 1 }); // For quick coupon lookups
+userSchema.index({ couponCode: 1 });
+userSchema.index({ usedCouponCode: 1 });
 
 // ==================== PRE-SAVE HOOK ====================
 userSchema.pre('save', async function(next) {
+    // Sync couponCode to usedCouponCode for compatibility
+    if (this.couponCode && this.couponCode.length > 0) {
+        this.usedCouponCode = this.couponCode;
+    }
     if (!this.isModified('password')) return next();
     try {
         const salt = await bcrypt.genSalt(12);
@@ -192,7 +200,8 @@ userSchema.statics.cleanExpiredPremium = async function() {
             $set: {
                 isPremium: false,
                 premiumPlan: '',
-                premiumActivatedAt: null
+                premiumActivatedAt: null,
+                planType: 'free'
             }
         }
     );
@@ -201,4 +210,4 @@ userSchema.statics.cleanExpiredPremium = async function() {
 
 // ==================== EXPORT ====================
 const User = mongoose.model('User', userSchema);
-module.exports = User;
+module.exports = userSchema;
