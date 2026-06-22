@@ -7,6 +7,20 @@ const Notification = require('../models/Notification');
 const CourseMaterial = require('../models/CourseMaterial');
 const { protect } = require('../middleware/auth');
 
+// ==================== CEO AUTHENTICATION MIDDLEWARE ====================
+const CEO_PASSWORD = process.env.CEO_PASSWORD || 'francistech123';
+
+const requireCEO = (req, res, next) => {
+    // Check CEO password from header
+    const ceoPassword = req.headers['x-ceo-password'];
+    if (!ceoPassword || ceoPassword !== CEO_PASSWORD) {
+        return res.status(403).json({ error: 'Unauthorized. CEO access required.' });
+    }
+    // Mark as CEO for downstream middleware
+    req.isCEO = true;
+    next();
+};
+
 // ==================== PUBLIC ROUTES (No Auth Needed) ====================
 
 // Get all faculties with course counts
@@ -196,7 +210,7 @@ const adminOrUserAuth = async (req, res, next) => {
     const ceoPassword = req.headers['x-ceo-password'];
     
     if (ceoPassword) {
-        if (ceoPassword === process.env.CEO_PASSWORD) {
+        if (ceoPassword === CEO_PASSWORD) {
             req.user = { _id: 'ceo', fullName: 'FrancisTech', isAdmin: true, isCEO: true };
             req.isAdmin = true;
             req.isCEO = true;
@@ -371,7 +385,7 @@ router.post('/courses', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed to save course' }); }
 });
 
-// Update course settings - HANDLES EVERYTHING
+// Update course settings
 router.put('/courses/:code/settings', async (req, res) => {
     try {
         const { code: newCode, name, semester, level, mode, isActive, testSettings, examSettings, faculties, theme } = req.body;
@@ -443,30 +457,77 @@ router.put('/courses/bulk-timer', async (req, res) => {
         res.json({ success: true, modified: result.modifiedCount });
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
-// ==================== TOGGLE USER PREMIUM ====================
+
+// ==================== USER MANAGEMENT (CEO Routes) ====================
+
+// Get all users (CEO only) - protect + requireCEO
+router.get('/users', protect, requireCEO, async (req, res) => {
+    try {
+        const users = await User.find({})
+            .select('-password -securityAnswer -__v')
+            .sort({ createdAt: -1 });
+        res.json({ success: true, users });
+    } catch (error) {
+        console.error('Error fetching users:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// Get user performance details (CEO only)
+router.get('/users/:id/performance', protect, requireCEO, async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id)
+            .select('-password -securityAnswer -__v');
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        res.json({ success: true, user });
+    } catch (error) {
+        console.error('Error fetching user performance:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== TOGGLE USER PREMIUM (CEO only) ====================
 router.put('/users/:id/toggle-premium', protect, requireCEO, async (req, res) => {
     try {
         const { enable } = req.body;
         const user = await User.findById(req.params.id);
-        if (!user) return res.status(404).json({ error: 'User not found' });
+        if (!user) {
+            return res.status(404).json({ error: 'User not found' });
+        }
+        
+        // Check if this is a coupon user (preserve coupon info if exists)
+        const isCouponUser = user.couponCode && user.couponCode.length > 0;
         
         user.isPremium = enable;
         
-        // If enabling, set expiry to 1 year from now
         if (enable) {
             const expiryDate = new Date();
             expiryDate.setFullYear(expiryDate.getFullYear() + 1);
             user.premiumExpiry = expiryDate;
+            user.planType = 'premium';
+            user.premiumPlan = 'semester';
+            // If already a coupon user, keep the coupon code
+            if (!isCouponUser) {
+                user.couponCode = 'CEO_MANUAL_' + Date.now().toString(36).toUpperCase();
+            }
         } else {
             user.premiumExpiry = null;
+            user.planType = 'free';
+            user.premiumPlan = '';
+            // Don't remove coupon code if it exists (so we know they had one)
         }
         
         await user.save();
+        
         res.json({ 
             success: true, 
             message: `Premium ${enable ? 'enabled' : 'disabled'} for ${user.username}`,
             isPremium: user.isPremium,
-            premiumExpiry: user.premiumExpiry
+            premiumExpiry: user.premiumExpiry,
+            couponCode: user.couponCode || null,
+            isCouponUser: isCouponUser
         });
     } catch (error) {
         console.error('Toggle premium error:', error);
@@ -474,15 +535,102 @@ router.put('/users/:id/toggle-premium', protect, requireCEO, async (req, res) =>
     }
 });
 
-router.delete('/courses/:code', async (req, res) => {
+// ==================== TOGGLE USER ADMIN (CEO only) ====================
+router.put('/users/:id/toggle-admin', protect, requireCEO, async (req, res) => {
     try {
-        const code = req.params.code.toUpperCase();
-        await Promise.all([Course.findOneAndDelete({ code }), Question.deleteMany({ courseCode: code }), CourseMaterial.deleteMany({ courseCode: code })]);
-        res.json({ success: true });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        user.isAdmin = !user.isAdmin;
+        await user.save();
+        res.json({ 
+            success: true, 
+            message: `${user.username} is now ${user.isAdmin ? 'an admin' : 'a user'}`,
+            isAdmin: user.isAdmin
+        });
+    } catch (error) {
+        console.error('Toggle admin error:', error);
+        res.status(500).json({ error: error.message });
+    }
 });
 
-// ==================== SEED COURSES (Just 2) ====================
+// ==================== DELETE USER (CEO only) ====================
+router.delete('/users/:id', protect, requireCEO, async (req, res) => {
+    try {
+        const user = await User.findById(req.params.id);
+        if (!user) return res.status(404).json({ error: 'User not found' });
+        await Promise.all([
+            Notification.deleteMany({ user: req.params.id }),
+            User.findByIdAndDelete(req.params.id)
+        ]);
+        res.json({ success: true, message: `User ${user.username} deleted` });
+    } catch (error) {
+        console.error('Delete user error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== SEND PRIVATE NOTIFICATION (CEO only) ====================
+router.post('/notifications/private', protect, requireCEO, async (req, res) => {
+    try {
+        const { userId, title, message, type } = req.body;
+        if (!userId || !title || !message) {
+            return res.status(400).json({ error: 'Missing required fields' });
+        }
+        const notification = new Notification({
+            user: userId,
+            title,
+            message,
+            type: type || 'info',
+            isRead: false,
+            isGlobal: false
+        });
+        await notification.save();
+        res.json({ success: true, message: 'Notification sent' });
+    } catch (error) {
+        console.error('Send notification error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== SEND GLOBAL NOTIFICATION (CEO only) ====================
+router.post('/notifications/global', protect, requireCEO, async (req, res) => {
+    try {
+        const { title, message, type } = req.body;
+        if (!title || !message) {
+            return res.status(400).json({ error: 'Missing required fields' });
+        }
+        const users = await User.find({}, '_id');
+        const notifications = users.map(user => ({
+            user: user._id,
+            title,
+            message,
+            type: type || 'info',
+            isRead: false,
+            isGlobal: true
+        }));
+        await Notification.insertMany(notifications);
+        res.json({ success: true, message: `Global notification sent to ${users.length} users` });
+    } catch (error) {
+        console.error('Send global notification error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== GET ALL NOTIFICATIONS (CEO only) ====================
+router.get('/notifications', protect, requireCEO, async (req, res) => {
+    try {
+        const notifications = await Notification.find({})
+            .populate('user', 'username fullName email')
+            .sort({ createdAt: -1 })
+            .limit(100);
+        res.json({ success: true, notifications });
+    } catch (error) {
+        console.error('Get notifications error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== SEED COURSES ====================
 router.post('/seed-courses', async (req, res) => {
     try {
         const allCourses = [
@@ -522,65 +670,12 @@ router.get('/stats', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// ==================== USER MANAGEMENT ====================
-router.get('/users', async (req, res) => {
-    try { res.json({ success: true, users: await User.find().select('-password -securityAnswer').sort({ createdAt: -1 }) }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
+// ==================== USER SEARCH (Admin/CEO) ====================
 router.get('/users/search', async (req, res) => {
     try {
         const { q } = req.query;
         if (!q) return res.json({ success: true, users: [] });
         res.json({ success: true, users: await User.find({ $or: [{ fullName: new RegExp(q, 'i') }, { username: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }, { faculty: new RegExp(q, 'i') }] }).select('fullName username email faculty department level profilePicture examsTaken currentStreak').limit(20) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.get('/users/:id/performance', async (req, res) => {
-    try {
-        const user = await User.findById(req.params.id).select('fullName username email faculty department level profilePicture examsTaken testsTaken currentStreak totalStudyTime leaderboardRank referralCount lastLogin ipAddress postalCode');
-        if (!user) return res.status(404).json({ error: 'Not found' });
-        res.json({ success: true, user });
-    } catch (error) { res.status(500).json({ error: error.message }); }
-});
-
-router.delete('/users/:id', async (req, res) => {
-    try { await Promise.all([Notification.deleteMany({ user: req.params.id }), User.findByIdAndDelete(req.params.id)]); res.json({ success: true }); } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-router.put('/users/:id/toggle-admin', async (req, res) => {
-    try {
-        const user = await User.findById(req.params.id);
-        if (!user) return res.status(404).json({ error: 'Not found' });
-        user.isAdmin = !user.isAdmin; await user.save();
-        res.json({ success: true, message: `${user.username} is now ${user.isAdmin ? 'admin' : 'user'}` });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-// ==================== NOTIFICATIONS ====================
-router.post('/notifications/test', async (req, res) => {
-    try { 
-        const n = await Notification.create({ user: req.user._id, title: req.body.title || 'Test', message: req.body.message || 'Test', type: req.body.type || 'info' });
-        res.status(201).json({ success: true, notification: n }); 
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-router.post('/notifications/global', async (req, res) => {
-    try {
-        const users = await User.find({}, '_id');
-        if (users.length) {
-            const notifications = users.map(u => ({ user: u._id, title: req.body.title || '📢 Announcement', message: req.body.message || 'Update', type: req.body.type || 'update', isGlobal: true }));
-            await Notification.insertMany(notifications);
-        }
-        res.status(201).json({ success: true, recipientCount: users.length });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-router.post('/notifications/private', async (req, res) => {
-    try {
-        const { userId, title, message, type } = req.body;
-        if (!userId || !title || !message) return res.status(400).json({ error: 'Missing fields' });
-        const n = await Notification.create({ user: userId, title, message, type: type || 'info' });
-        res.status(201).json({ success: true, notification: n });
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
