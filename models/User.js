@@ -13,11 +13,18 @@ const userSchema = new mongoose.Schema({
     hasProfilePicture: { type: Boolean, default: false },
     isAdmin: { type: Boolean, default: false },
 
+    // ==================== PREMIUM FIELDS ====================
     isPremium: { type: Boolean, default: false },
     premiumExpiry: { type: Date },
     premiumPlan: { type: String, default: '' },
     premiumActivatedAt: { type: Date },
     
+    // ==================== COUPON FIELDS ====================
+    couponCode: { type: String, default: '' },        // Which coupon code was used
+    couponUsedAt: { type: Date, default: null },      // When it was used
+    couponPlan: { type: String, default: '' },        // 'semester' or 'full_session'
+    
+    // ==================== SESSION FIELDS ====================
     sessionToken: { type: String, default: '' },
     sessionExpiry: { type: Date, default: null },
     lastActive: { type: Date, default: null },
@@ -27,6 +34,7 @@ const userSchema = new mongoose.Schema({
     verificationCodeExpiry: { type: Date, default: null },
     pendingSessionToken: { type: String, default: '' },
 
+    // ==================== STATS ====================
     examsTaken: { type: Number, default: 0 },
     testsTaken: { type: Number, default: 0 },
     currentStreak: { type: Number, default: 0 },
@@ -79,10 +87,13 @@ const userSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
+// ==================== INDEXES ====================
 userSchema.index({ username: 1 });
 userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
+userSchema.index({ couponCode: 1 }); // For quick coupon lookups
 
+// ==================== PRE-SAVE HOOK ====================
 userSchema.pre('save', async function(next) {
     if (!this.isModified('password')) return next();
     try {
@@ -94,6 +105,7 @@ userSchema.pre('save', async function(next) {
     }
 });
 
+// ==================== METHODS ====================
 userSchema.methods.comparePassword = async function(candidatePassword) {
     try {
         return await bcrypt.compare(candidatePassword, this.password);
@@ -145,6 +157,11 @@ userSchema.methods.getPremiumDaysLeft = function() {
     return Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 };
 
+userSchema.methods.hasUsedCoupon = function() {
+    return this.couponCode && this.couponCode.length > 0;
+};
+
+// ==================== STATIC METHODS ====================
 userSchema.statics.findByLogin = async function(login) {
     return await this.findOne({
         $or: [
@@ -182,6 +199,6 @@ userSchema.statics.cleanExpiredPremium = async function() {
     return result.modifiedCount;
 };
 
-// ==================== FIXED EXPORT ====================
+// ==================== EXPORT ====================
 const User = mongoose.model('User', userSchema);
 module.exports = User;
