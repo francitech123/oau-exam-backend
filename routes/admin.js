@@ -3,6 +3,7 @@ const router = express.Router();
 const Question = require('../models/Question');
 const Course = require('../models/Course');
 const User = require('../models/User');
+const Coupon = require('../models/Coupon');
 const Notification = require('../models/Notification');
 const CourseMaterial = require('../models/CourseMaterial');
 const { protect } = require('../middleware/auth');
@@ -11,12 +12,10 @@ const { protect } = require('../middleware/auth');
 const CEO_PASSWORD = process.env.CEO_PASSWORD || 'francistech123';
 
 const requireCEO = (req, res, next) => {
-    // Check CEO password from header
     const ceoPassword = req.headers['x-ceo-password'];
     if (!ceoPassword || ceoPassword !== CEO_PASSWORD) {
         return res.status(403).json({ error: 'Unauthorized. CEO access required.' });
     }
-    // Mark as CEO for downstream middleware
     req.isCEO = true;
     next();
 };
@@ -94,11 +93,8 @@ router.get('/questions/:courseCode/:mode', async (req, res) => {
         const decodedCode = decodeURIComponent(req.params.courseCode).toUpperCase();
         const { mode } = req.params;
         
-        console.log('🔍 Fetching questions for:', decodedCode, '| mode:', mode);
-        
         const course = await Course.findOne({ code: decodedCode });
         if (!course) {
-            console.log('❌ Course not found:', decodedCode);
             return res.status(404).json({ error: 'Course not found: ' + decodedCode });
         }
         
@@ -120,8 +116,6 @@ router.get('/questions/:courseCode/:mode', async (req, res) => {
             mode, 
             isActive: true 
         });
-        
-        console.log('✅ Found', questions.length, 'questions (need', limit, ')');
         
         res.json({ 
             success: true, 
@@ -324,7 +318,6 @@ router.get('/questions/stats/:courseCode', async (req, res) => {
     } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
-// Duplicate check & JSON validation
 router.post('/questions/check-duplicates', async (req, res) => {
     try {
         const { questions } = req.body;
@@ -385,7 +378,6 @@ router.post('/courses', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed to save course' }); }
 });
 
-// Update course settings
 router.put('/courses/:code/settings', async (req, res) => {
     try {
         const { code: newCode, name, semester, level, mode, isActive, testSettings, examSettings, faculties, theme } = req.body;
@@ -425,8 +417,6 @@ router.put('/courses/:code/settings', async (req, res) => {
             };
         }
         
-        console.log('🔄 Updating course:', req.params.code.toUpperCase());
-        
         const course = await Course.findOneAndUpdate(
             { code: req.params.code.toUpperCase() },
             update,
@@ -434,8 +424,6 @@ router.put('/courses/:code/settings', async (req, res) => {
         );
         
         if (!course) return res.status(404).json({ error: 'Course not found' });
-        
-        console.log('✅ Course updated:', course.code);
         
         res.json({ 
             success: true, 
@@ -458,9 +446,56 @@ router.put('/courses/bulk-timer', async (req, res) => {
     } catch (error) { res.status(500).json({ error: 'Failed' }); }
 });
 
-// ==================== USER MANAGEMENT (CEO Routes) ====================
+router.delete('/courses/:code', async (req, res) => {
+    try {
+        const code = req.params.code.toUpperCase();
+        await Promise.all([Course.findOneAndDelete({ code }), Question.deleteMany({ courseCode: code }), CourseMaterial.deleteMany({ courseCode: code })]);
+        res.json({ success: true });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
 
-// Get all users (CEO only) - protect + requireCEO
+router.post('/seed-courses', async (req, res) => {
+    try {
+        const allCourses = [
+            { code: 'GST 111', name: 'Use of English I', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #6366f1)', icon: 'fa-language', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
+            { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
+        ];
+        let count = 0;
+        for (const c of allCourses) {
+            await Course.findOneAndUpdate({ code: c.code }, { ...c, mode: 'both', isActive: true }, { upsert: true, new: true });
+            count++;
+        }
+        res.json({ success: true, message: `${count} courses seeded` });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== DASHBOARD & STATS ====================
+router.get('/dashboard', async (req, res) => {
+    try {
+        const courses = await Course.find();
+        let totalTestQ = 0, totalExamQ = 0, ready = 0;
+        const notReady = [];
+        for (const c of courses) {
+            const [tCount, eCount] = await Promise.all([Question.countDocuments({ courseCode: c.code, mode: 'test', isActive: true }), Question.countDocuments({ courseCode: c.code, mode: 'exam', isActive: true })]);
+            totalTestQ += tCount; totalExamQ += eCount;
+            const tReady = tCount >= c.testSettings.numberOfQuestions, eReady = eCount >= c.examSettings.numberOfQuestions;
+            if (tReady && eReady) ready++;
+            else notReady.push({ code: c.code, name: c.name, faculty: c.faculty, test: `${tCount}/${c.testSettings.numberOfQuestions}`, exam: `${eCount}/${c.examSettings.numberOfQuestions}`, testReady: tReady, examReady: eReady });
+        }
+        res.json({ success: true, totalCourses: courses.length, coursesReady: ready, coursesNotReady: notReady.slice(0, 20), totalNotReady: notReady.length, totalTestQuestions: totalTestQ, totalExamQuestions: totalExamQ, totalUsers: await User.countDocuments() });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+router.get('/stats', async (req, res) => {
+    try {
+        const [totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials] = await Promise.all([User.countDocuments(), Question.countDocuments(), Course.countDocuments(), Notification.countDocuments(), CourseMaterial.countDocuments()]);
+        res.json({ success: true, totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials, totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }) });
+    } catch (error) { res.status(500).json({ error: 'Failed' }); }
+});
+
+// ==================== USER MANAGEMENT (CEO ONLY) ====================
+
+// Get all users
 router.get('/users', protect, requireCEO, async (req, res) => {
     try {
         const users = await User.find({})
@@ -473,7 +508,7 @@ router.get('/users', protect, requireCEO, async (req, res) => {
     }
 });
 
-// Get user performance details (CEO only)
+// Get user performance details
 router.get('/users/:id/performance', protect, requireCEO, async (req, res) => {
     try {
         const user = await User.findById(req.params.id)
@@ -497,7 +532,6 @@ router.put('/users/:id/toggle-premium', protect, requireCEO, async (req, res) =>
             return res.status(404).json({ error: 'User not found' });
         }
         
-        // Check if this is a coupon user (preserve coupon info if exists)
         const isCouponUser = user.couponCode && user.couponCode.length > 0;
         
         user.isPremium = enable;
@@ -508,15 +542,16 @@ router.put('/users/:id/toggle-premium', protect, requireCEO, async (req, res) =>
             user.premiumExpiry = expiryDate;
             user.planType = 'premium';
             user.premiumPlan = 'semester';
-            // If already a coupon user, keep the coupon code
             if (!isCouponUser) {
                 user.couponCode = 'CEO_MANUAL_' + Date.now().toString(36).toUpperCase();
+                user.couponUsedAt = new Date();
+                user.couponPlan = 'semester';
             }
         } else {
             user.premiumExpiry = null;
             user.planType = 'free';
             user.premiumPlan = '';
-            // Don't remove coupon code if it exists (so we know they had one)
+            // Don't remove coupon code to preserve history
         }
         
         await user.save();
@@ -569,7 +604,16 @@ router.delete('/users/:id', protect, requireCEO, async (req, res) => {
     }
 });
 
-// ==================== SEND PRIVATE NOTIFICATION (CEO only) ====================
+// ==================== USER SEARCH (Admin/CEO) ====================
+router.get('/users/search', async (req, res) => {
+    try {
+        const { q } = req.query;
+        if (!q) return res.json({ success: true, users: [] });
+        res.json({ success: true, users: await User.find({ $or: [{ fullName: new RegExp(q, 'i') }, { username: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }, { faculty: new RegExp(q, 'i') }] }).select('fullName username email faculty department level profilePicture examsTaken currentStreak').limit(20) });
+    } catch (error) { res.status(500).json({ error: error.message }); }
+});
+
+// ==================== NOTIFICATIONS ====================
 router.post('/notifications/private', protect, requireCEO, async (req, res) => {
     try {
         const { userId, title, message, type } = req.body;
@@ -592,7 +636,6 @@ router.post('/notifications/private', protect, requireCEO, async (req, res) => {
     }
 });
 
-// ==================== SEND GLOBAL NOTIFICATION (CEO only) ====================
 router.post('/notifications/global', protect, requireCEO, async (req, res) => {
     try {
         const { title, message, type } = req.body;
@@ -616,7 +659,6 @@ router.post('/notifications/global', protect, requireCEO, async (req, res) => {
     }
 });
 
-// ==================== GET ALL NOTIFICATIONS (CEO only) ====================
 router.get('/notifications', protect, requireCEO, async (req, res) => {
     try {
         const notifications = await Notification.find({})
@@ -628,55 +670,6 @@ router.get('/notifications', protect, requireCEO, async (req, res) => {
         console.error('Get notifications error:', error);
         res.status(500).json({ error: error.message });
     }
-});
-
-// ==================== SEED COURSES ====================
-router.post('/seed-courses', async (req, res) => {
-    try {
-        const allCourses = [
-            { code: 'GST 111', name: 'Use of English I', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'first', level: '100', theme: { gradient: 'linear-gradient(135deg, #0f172a, #6366f1)', icon: 'fa-language', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } },
-            { code: 'GST 112', name: 'Use of English II', faculties: ['Agriculture','Arts','Law','Science','Social Sciences','Education','Pharmacy','Technology','Administration','Environmental Design and Management','Basic Medical Sciences','Clinical Sciences','Dentistry','Computing','General Studies'], semester: 'second', level: '100', theme: { gradient: 'linear-gradient(135deg, #1e293b, #818cf8)', icon: 'fa-pen-fancy', textColor: '#ffffff' }, testSettings: { numberOfQuestions: 25, timeLimit: 20 }, examSettings: { numberOfQuestions: 50, timeLimit: 35 } }
-        ];
-        let count = 0;
-        for (const c of allCourses) {
-            await Course.findOneAndUpdate({ code: c.code }, { ...c, mode: 'both', isActive: true }, { upsert: true, new: true });
-            count++;
-        }
-        res.json({ success: true, message: `${count} courses seeded` });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-// ==================== DASHBOARD & STATS ====================
-router.get('/dashboard', async (req, res) => {
-    try {
-        const courses = await Course.find();
-        let totalTestQ = 0, totalExamQ = 0, ready = 0;
-        const notReady = [];
-        for (const c of courses) {
-            const [tCount, eCount] = await Promise.all([Question.countDocuments({ courseCode: c.code, mode: 'test', isActive: true }), Question.countDocuments({ courseCode: c.code, mode: 'exam', isActive: true })]);
-            totalTestQ += tCount; totalExamQ += eCount;
-            const tReady = tCount >= c.testSettings.numberOfQuestions, eReady = eCount >= c.examSettings.numberOfQuestions;
-            if (tReady && eReady) ready++;
-            else notReady.push({ code: c.code, name: c.name, faculty: c.faculty, test: `${tCount}/${c.testSettings.numberOfQuestions}`, exam: `${eCount}/${c.examSettings.numberOfQuestions}`, testReady: tReady, examReady: eReady });
-        }
-        res.json({ success: true, totalCourses: courses.length, coursesReady: ready, coursesNotReady: notReady.slice(0, 20), totalNotReady: notReady.length, totalTestQuestions: totalTestQ, totalExamQuestions: totalExamQ, totalUsers: await User.countDocuments() });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-router.get('/stats', async (req, res) => {
-    try {
-        const [totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials] = await Promise.all([User.countDocuments(), Question.countDocuments(), Course.countDocuments(), Notification.countDocuments(), CourseMaterial.countDocuments()]);
-        res.json({ success: true, totalUsers, totalQuestions, totalCourses, totalNotifications, totalMaterials, totalTestQuestions: await Question.countDocuments({ mode: 'test' }), totalExamQuestions: await Question.countDocuments({ mode: 'exam' }) });
-    } catch (error) { res.status(500).json({ error: 'Failed' }); }
-});
-
-// ==================== USER SEARCH (Admin/CEO) ====================
-router.get('/users/search', async (req, res) => {
-    try {
-        const { q } = req.query;
-        if (!q) return res.json({ success: true, users: [] });
-        res.json({ success: true, users: await User.find({ $or: [{ fullName: new RegExp(q, 'i') }, { username: new RegExp(q, 'i') }, { email: new RegExp(q, 'i') }, { faculty: new RegExp(q, 'i') }] }).select('fullName username email faculty department level profilePicture examsTaken currentStreak').limit(20) });
-    } catch (error) { res.status(500).json({ error: error.message }); }
 });
 
 module.exports = router;
