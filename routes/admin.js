@@ -839,10 +839,13 @@ router.get('/admin/users/:id/performance', requireCEO, async (req, res) => {
     }
 });
 
-// Toggle user premium - CEO only
+// ==================== TOGGLE PREMIUM - FIXED ====================
 router.put('/admin/users/:id/toggle-premium', requireCEO, async (req, res) => {
     try {
-        const { enable } = req.body;
+        const { enable, enabled, duration } = req.body;
+        // Support both 'enable' and 'enabled' field names
+        const shouldEnable = enable !== undefined ? enable : enabled;
+        
         const user = await User.findById(req.params.id);
         if (!user) {
             return res.status(404).json({ error: 'User not found' });
@@ -850,37 +853,180 @@ router.put('/admin/users/:id/toggle-premium', requireCEO, async (req, res) => {
         
         const isCouponUser = user.couponCode && user.couponCode.length > 0;
         
-        user.isPremium = enable;
-        
-        if (enable) {
-            const expiryDate = new Date();
-            expiryDate.setFullYear(expiryDate.getFullYear() + 1);
-            user.premiumExpiry = expiryDate;
-            user.planType = 'premium';
-            user.premiumPlan = 'semester';
-            if (!isCouponUser) {
-                user.couponCode = 'CEO_MANUAL_' + Date.now().toString(36).toUpperCase();
-                user.couponUsedAt = new Date();
-                user.couponPlan = 'semester';
-            }
-        } else {
+        if (shouldEnable === false) {
+            // Disable premium
+            user.isPremium = false;
             user.premiumExpiry = null;
             user.planType = 'free';
             user.premiumPlan = '';
+            // Keep couponCode for historical tracking
+            await user.save();
+            
+            return res.json({ 
+                success: true, 
+                message: `Premium removed from ${user.username}`,
+                isPremium: false,
+                premiumExpiry: null,
+                couponCode: user.couponCode || null,
+                isCouponUser: isCouponUser,
+                planType: 'free'
+            });
+        }
+        
+        // Enable premium
+        const expiryDate = new Date();
+        const planDuration = duration || 'semester';
+        
+        if (planDuration === 'full_session' || planDuration === 'session') {
+            expiryDate.setMonth(expiryDate.getMonth() + 12);
+        } else {
+            expiryDate.setMonth(expiryDate.getMonth() + 6);
+        }
+        
+        user.isPremium = true;
+        user.premiumExpiry = expiryDate;
+        user.planType = 'premium';
+        user.premiumPlan = planDuration;
+        
+        // If not already a coupon user, assign a coupon code
+        if (!isCouponUser) {
+            const couponCode = 'CEO_' + Date.now().toString(36).toUpperCase() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
+            user.couponCode = couponCode;
+            user.usedCouponCode = couponCode;
+            user.couponUsedAt = new Date();
+            user.couponPlan = planDuration;
         }
         
         await user.save();
         
         res.json({ 
             success: true, 
-            message: `Premium ${enable ? 'enabled' : 'disabled'} for ${user.username}`,
+            message: `Premium enabled for ${user.username}`,
             isPremium: user.isPremium,
             premiumExpiry: user.premiumExpiry,
             couponCode: user.couponCode || null,
-            isCouponUser: isCouponUser
+            isCouponUser: isCouponUser || !!user.couponCode,
+            planType: user.planType,
+            premiumPlan: user.premiumPlan
         });
     } catch (error) {
         console.error('❌ Toggle premium error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== BULK TOGGLE PREMIUM - NEW ====================
+router.post('/admin/users/bulk-toggle-premium', requireCEO, async (req, res) => {
+    try {
+        const { userIds, enable, duration } = req.body;
+        
+        if (!Array.isArray(userIds) || !userIds.length) {
+            return res.status(400).json({ error: 'User IDs required' });
+        }
+        
+        const results = [];
+        const errors = [];
+        
+        for (const id of userIds) {
+            try {
+                const user = await User.findById(id);
+                if (!user) {
+                    errors.push({ id, error: 'User not found' });
+                    continue;
+                }
+                
+                const isCouponUser = user.couponCode && user.couponCode.length > 0;
+                
+                if (enable === false) {
+                    user.isPremium = false;
+                    user.premiumExpiry = null;
+                    user.planType = 'free';
+                    user.premiumPlan = '';
+                    // Keep couponCode for historical tracking
+                } else {
+                    const expiryDate = new Date();
+                    const planDuration = duration || 'semester';
+                    
+                    if (planDuration === 'full_session' || planDuration === 'session') {
+                        expiryDate.setMonth(expiryDate.getMonth() + 12);
+                    } else {
+                        expiryDate.setMonth(expiryDate.getMonth() + 6);
+                    }
+                    
+                    user.isPremium = true;
+                    user.premiumExpiry = expiryDate;
+                    user.planType = 'premium';
+                    user.premiumPlan = planDuration;
+                    
+                    if (!isCouponUser) {
+                        const couponCode = 'BULK_' + Date.now().toString(36).toUpperCase() + '_' + Math.random().toString(36).substring(2, 6).toUpperCase();
+                        user.couponCode = couponCode;
+                        user.usedCouponCode = couponCode;
+                        user.couponUsedAt = new Date();
+                        user.couponPlan = planDuration;
+                    }
+                }
+                
+                await user.save();
+                results.push({ 
+                    id: user._id, 
+                    username: user.username, 
+                    isPremium: user.isPremium,
+                    couponCode: user.couponCode || null,
+                    planType: user.planType
+                });
+            } catch (err) {
+                errors.push({ id, error: err.message });
+            }
+        }
+        
+        res.json({
+            success: true,
+            message: `Processed ${results.length} users, ${errors.length} errors`,
+            results,
+            errors
+        });
+    } catch (error) {
+        console.error('❌ Bulk toggle premium error:', error);
+        res.status(500).json({ error: error.message });
+    }
+});
+
+// ==================== COUPON STATS - NEW ====================
+router.get('/admin/coupons/stats', requireCEO, async (req, res) => {
+    try {
+        const couponUsers = await User.find({ 
+            couponCode: { $ne: '' }
+        }).select('username fullName email couponCode couponUsedAt couponPlan premiumExpiry createdAt isPremium planType');
+        
+        const totalCouponUsers = couponUsers.length;
+        const activeCouponUsers = couponUsers.filter(u => u.isPremiumActive()).length;
+        const expiredCouponUsers = couponUsers.filter(u => u.isPremium && !u.isPremiumActive()).length;
+        const freeCouponUsers = couponUsers.filter(u => !u.isPremium).length;
+        
+        // Group by coupon code
+        const couponGroups = {};
+        couponUsers.forEach(u => {
+            if (!couponGroups[u.couponCode]) {
+                couponGroups[u.couponCode] = [];
+            }
+            couponGroups[u.couponCode].push(u);
+        });
+        
+        res.json({
+            success: true,
+            stats: {
+                totalCouponUsers,
+                activeCouponUsers,
+                expiredCouponUsers,
+                freeCouponUsers,
+                uniqueCouponCodes: Object.keys(couponGroups).length
+            },
+            couponGroups,
+            couponUsers: couponUsers.slice(0, 100)
+        });
+    } catch (error) {
+        console.error('❌ Coupon stats error:', error);
         res.status(500).json({ error: error.message });
     }
 });
