@@ -61,10 +61,12 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" }
 }));
 
+// ==================== CORS - ADD NEW URL ====================
 app.use(cors({
     origin: [
         'https://oau-exam-cbt-practice.vercel.app',
         'https://oau-cbe-practice.vercel.app',
+        'https://app-oau-cbe-practice.vercel.app',  // ✅ NEW URL ADDED
         'http://localhost:5500',
         'http://127.0.0.1:5500',
         'http://localhost:3000',
