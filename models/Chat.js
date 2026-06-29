@@ -1,14 +1,11 @@
 const mongoose = require('mongoose');
 
 const chatSchema = new mongoose.Schema({
-    // User reference (null for guest users)
     user: { 
         type: mongoose.Schema.Types.ObjectId, 
         ref: 'User', 
         default: null 
     },
-    
-    // User information
     userName: { 
         type: String, 
         required: true 
@@ -17,8 +14,6 @@ const chatSchema = new mongoose.Schema({
         type: String, 
         default: '' 
     },
-    
-    // Message content
     title: { 
         type: String, 
         default: '' 
@@ -27,8 +22,6 @@ const chatSchema = new mongoose.Schema({
         type: String, 
         required: true 
     },
-    
-    // Reply information
     reply: { 
         type: String, 
         default: '' 
@@ -41,54 +34,34 @@ const chatSchema = new mongoose.Schema({
         type: String, 
         default: '' 
     },
-    
-    // Status tracking
     status: { 
         type: String, 
         enum: ['pending', 'replied', 'closed'], 
         default: 'pending' 
     },
-    
-    // Category options
     category: { 
         type: String, 
         enum: [
-            'general', 
-            'complaint', 
-            'question', 
-            'suggestion', 
-            'bug', 
-            'technical', 
-            'payment', 
-            'account', 
-            'exam',
-            'feature',
-            'feedback',
-            'ceo_message', 
-            'ceo_reply'
+            'general', 'complaint', 'question', 'suggestion', 'bug', 
+            'technical', 'payment', 'account', 'exam', 'feature',
+            'feedback', 'ceo_message', 'ceo_reply'
         ], 
         default: 'general' 
     },
-    
-    // Message type (for internal routing)
     type: { 
         type: String, 
         enum: ['general', 'ceo_message', 'ceo_reply', 'guest'], 
         default: 'general' 
     },
-    
-    // Guest user fields (for unauthenticated users)
     isGuest: { 
         type: Boolean, 
         default: false 
     },
     guestId: { 
         type: String, 
-        default: null,
-        index: true
+        default: null
+        // REMOVED: index: true (now defined in schema.index below)
     },
-    
-    // Timestamps
     createdAt: { 
         type: Date, 
         default: Date.now 
@@ -104,11 +77,11 @@ const chatSchema = new mongoose.Schema({
     timestamps: true
 });
 
-// ==================== INDEXES FOR OPTIMAL QUERY PERFORMANCE ====================
+// ==================== INDEXES (ONLY HERE - NOT IN SCHEMA FIELDS) ====================
 chatSchema.index({ user: 1, status: 1 });
 chatSchema.index({ category: 1 });
 chatSchema.index({ createdAt: -1 });
-chatSchema.index({ guestId: 1 });
+chatSchema.index({ guestId: 1 });  // ← Index defined here only
 chatSchema.index({ isGuest: 1 });
 chatSchema.index({ status: 1, createdAt: -1 });
 chatSchema.index({ repliedBy: 1 });
@@ -221,7 +194,6 @@ chatSchema.methods.updateCategory = async function(newCategory) {
 chatSchema.pre('save', function(next) {
     this.updatedAt = new Date();
     
-    // Auto-set type based on category
     if (this.category === 'ceo_message' || this.category === 'ceo_reply') {
         this.type = this.category;
     } else if (this.isGuest || !this.user) {
