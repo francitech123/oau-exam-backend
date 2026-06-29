@@ -1,7 +1,7 @@
 const mongoose = require('mongoose');
 
 const courseSchema = new mongoose.Schema({
-    code: { type: String, required: true, unique: true, uppercase: true },
+    code: { type: String, required: true, unique: true, uppercase: true },  // ← unique: true creates index, no need for index: true
     name: { type: String, required: true },
     faculty: { type: String, required: true },
     faculties: [{ type: String }],
@@ -24,5 +24,8 @@ const courseSchema = new mongoose.Schema({
     isActive: { type: Boolean, default: true },
     createdAt: { type: Date, default: Date.now }
 });
+
+// ==================== INDEXES (ONLY HERE) ====================
+courseSchema.index({ code: 1 });  // ← Index defined here
 
 module.exports = mongoose.model('Course', courseSchema);
