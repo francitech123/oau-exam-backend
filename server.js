@@ -61,10 +61,12 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" }
 }));
 
+// ==================== CORS - UPDATED WITH ALL URLS ====================
 app.use(cors({
     origin: [
         'https://oau-exam-cbt-practice.vercel.app',
         'https://oau-cbe-practice.vercel.app',
+        'https://app-oau-cbe-practice.vercel.app',
         'http://localhost:5500',
         'http://127.0.0.1:5500',
         'http://localhost:3000',
@@ -277,4 +279,4 @@ process.on('unhandledRejection', (reason, promise) => {
     console.error('❌ Unhandled Rejection at:', promise, 'reason:', reason);
 });
 
-module.exports = app
+module.exports = app;
