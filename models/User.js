@@ -3,8 +3,8 @@ const bcrypt = require('bcryptjs');
 
 const userSchema = new mongoose.Schema({
     fullName: { type: String, required: true },
-    username: { type: String, required: true, unique: true },
-    email: { type: String, unique: true, sparse: true },
+    username: { type: String, required: true, unique: true },  // ← unique: true creates index, REMOVED index: true
+    email: { type: String, unique: true, sparse: true },        // ← unique: true creates index, REMOVED index: true
     password: { type: String, required: true },
     faculty: { type: String, default: '' },
     department: { type: String, default: '' },
@@ -16,16 +16,16 @@ const userSchema = new mongoose.Schema({
     // ==================== PREMIUM FIELDS ====================
     isPremium: { type: Boolean, default: false },
     premiumExpiry: { type: Date },
-    premiumPlan: { type: String, default: '' }, // 'semester', 'full_session', 'trial'
+    premiumPlan: { type: String, default: '' },
     premiumActivatedAt: { type: Date },
-    planType: { type: String, default: 'free' }, // 'free', 'premium', 'trial'
-    freeCoursesTaken: { type: [String], default: [] }, // Track free courses used
+    planType: { type: String, default: 'free' },
+    freeCoursesTaken: { type: [String], default: [] },
     
     // ==================== COUPON FIELDS ====================
     couponCode: { type: String, default: '' },
     couponUsedAt: { type: Date, default: null },
     couponPlan: { type: String, default: '' },
-    usedCouponCode: { type: String, default: '' }, // Alias for couponCode
+    usedCouponCode: { type: String, default: '' },
     
     // ==================== SESSION FIELDS ====================
     sessionToken: { type: String, default: '' },
@@ -90,7 +90,7 @@ const userSchema = new mongoose.Schema({
     createdAt: { type: Date, default: Date.now }
 });
 
-// ==================== INDEXES ====================
+// ==================== INDEXES (ONLY HERE - NOT IN SCHEMA FIELDS) ====================
 userSchema.index({ username: 1 });
 userSchema.index({ email: 1 });
 userSchema.index({ sessionToken: 1 });
@@ -99,7 +99,6 @@ userSchema.index({ usedCouponCode: 1 });
 
 // ==================== PRE-SAVE HOOK ====================
 userSchema.pre('save', async function(next) {
-    // Sync couponCode to usedCouponCode for compatibility
     if (this.couponCode && this.couponCode.length > 0) {
         this.usedCouponCode = this.couponCode;
     }
@@ -210,4 +209,4 @@ userSchema.statics.cleanExpiredPremium = async function() {
 
 // ==================== EXPORT ====================
 const User = mongoose.model('User', userSchema);
-module.exports = userSchema;
+module.exports = User;
