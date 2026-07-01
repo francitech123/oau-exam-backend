@@ -4,6 +4,7 @@ const mongoose = require('mongoose');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const path = require('path');
 require('dotenv').config();
 
 // ==================== NOW we can use mongoose (after import) ====================
@@ -84,6 +85,11 @@ app.use('/api/', limiter);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
+// ==================== STATIC FILES ====================
+// Ensure uploads directory exists
+const uploadsPath = path.join(__dirname, 'public/uploads');
+app.use('/uploads', express.static(uploadsPath));
+
 // ==================== ROUTES ====================
 app.use('/api/auth', authRoutes);
 app.use('/api/exams', examRoutes);
@@ -102,7 +108,7 @@ app.use('/api/payment', paymentRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/logo', logoRoutes);
 app.use('/api/coupons', couponRoutes);
-app.use('/api/ai', aiGroqRoutes);
+app.use('/api/ai', aiGroqRoutes); // Note: This may conflict with /api/ai above
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
@@ -160,7 +166,7 @@ const connectDB = async () => {
         if (!process.env.MONGODB_URI) {
             throw new Error('MONGODB_URI is not defined in environment variables');
         }
-        
+
         await mongoose.connect(process.env.MONGODB_URI, {
             maxPoolSize: 10,
             serverSelectionTimeoutMS: 5000,
@@ -168,7 +174,7 @@ const connectDB = async () => {
             family: 4
         });
         console.log('✅ MongoDB connected successfully');
-        
+
         // ==================== AUTO-MIGRATION (Safe & Idempotent) ====================
         try {
             const db = mongoose.connection.db;
@@ -176,9 +182,9 @@ const connectDB = async () => {
                 console.log('⚠️ No database connection for migration');
                 return;
             }
-            
+
             const usersCollection = db.collection('users');
-            
+
             // 1. Add missing verification fields to ALL users
             const addResult = await usersCollection.updateMany(
                 { verificationCode: { $exists: false } },
@@ -190,13 +196,13 @@ const connectDB = async () => {
                     } 
                 }
             );
-            
+
             if (addResult.modifiedCount > 0) {
                 console.log(`✅ Added verification fields to ${addResult.modifiedCount} users`);
             } else {
                 console.log('✅ All users already have verification fields');
             }
-            
+
             // 2. Clear all existing sessions so users can login directly
             const clearResult = await usersCollection.updateMany(
                 { sessionToken: { $ne: '' } },
@@ -210,24 +216,24 @@ const connectDB = async () => {
                     } 
                 }
             );
-            
+
             if (clearResult.modifiedCount > 0) {
                 console.log(`✅ Cleared ${clearResult.modifiedCount} active sessions`);
             }
-            
+
         } catch (migrationError) {
             console.log('⚠️ Migration note:', migrationError.message);
         }
         // ==================== END MIGRATION ====================
-        
+
         mongoose.connection.on('error', (err) => {
             console.error('❌ MongoDB connection error:', err.message);
         });
-        
+
         mongoose.connection.on('disconnected', () => {
             console.log('⚠️ MongoDB disconnected');
         });
-        
+
     } catch (error) {
         console.error('❌ MongoDB connection failed:', error.message);
         console.log('Retrying in 5 seconds...');
@@ -240,7 +246,7 @@ const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
     await connectDB();
-    
+
     app.listen(PORT, () => {
         console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
         console.log('🚀 OAU Exam CBT Practice API v2.0');
@@ -256,7 +262,7 @@ startServer();
 // ==================== GRACEFUL SHUTDOWN ====================
 const gracefulShutdown = async (signal) => {
     console.log(`\n⚠️ Received ${signal}, closing gracefully...`);
-    
+
     try {
         await mongoose.connection.close();
         console.log('✅ MongoDB connection closed');
