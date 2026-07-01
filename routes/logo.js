@@ -3,18 +3,24 @@ const router = express.Router();
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
-const { protect } = require('../middleware/auth');
 
-// Configure multer for logo upload
+// ==================== CONFIGURATION ====================
+// Determine the upload directory
+const uploadDir = path.join(__dirname, '../public/uploads/logo');
+
+// Ensure the directory exists
+if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir, { recursive: true });
+    console.log('✅ Created logo upload directory:', uploadDir);
+}
+
+// Configure multer
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-        const dir = path.join(__dirname, '../public/uploads/logo');
-        if (!fs.existsSync(dir)) {
-            fs.mkdirSync(dir, { recursive: true });
-        }
-        cb(null, dir);
+        cb(null, uploadDir);
     },
     filename: (req, file, cb) => {
+        // Keep the original extension
         const ext = path.extname(file.originalname);
         cb(null, 'logo' + ext);
     }
@@ -28,66 +34,79 @@ const upload = multer({
         if (allowedTypes.includes(file.mimetype)) {
             cb(null, true);
         } else {
-            cb(new Error('Only image files are allowed'), false);
+            cb(new Error('Only image files are allowed (JPG, PNG, WebP, GIF, SVG)'), false);
         }
     }
 });
 
 // ==================== UPLOAD LOGO ====================
-router.post('/upload-logo', protect, upload.single('logo'), async (req, res) => {
+router.post('/upload-logo', upload.single('logo'), async (req, res) => {
     try {
         if (!req.file) {
-            return res.status(400).json({ error: 'No file uploaded' });
+            return res.status(400).json({ 
+                success: false, 
+                error: 'No file uploaded. Please select an image file.' 
+            });
         }
 
-        // Check if user is admin (optional - you can remove this check)
-        // const user = await User.findById(req.user._id);
-        // if (!user.isAdmin) {
-        //     return res.status(403).json({ error: 'Admin access required' });
-        // }
-
+        // Build the public URL
         const logoUrl = `/uploads/logo/${req.file.filename}`;
         
-        // Save logo path to database or file
-        const logoPath = path.join(__dirname, '../public/logo-config.json');
-        const config = { logoUrl, updatedAt: new Date().toISOString() };
-        fs.writeFileSync(logoPath, JSON.stringify(config, null, 2));
+        // Save logo info to a JSON file for persistence
+        const configPath = path.join(__dirname, '../logo-config.json');
+        const config = {
+            logoUrl: logoUrl,
+            filename: req.file.filename,
+            updatedAt: new Date().toISOString(),
+            size: req.file.size,
+            mimetype: req.file.mimetype
+        };
+        fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+
+        console.log('✅ Logo uploaded successfully:', logoUrl);
 
         res.json({ 
             success: true, 
-            message: 'Logo uploaded successfully',
-            logoUrl: logoUrl
+            message: 'Logo uploaded successfully!',
+            logoUrl: logoUrl,
+            config: config
         });
 
     } catch (error) {
         console.error('Logo upload error:', error);
-        res.status(500).json({ error: 'Failed to upload logo' });
+        res.status(500).json({ 
+            success: false, 
+            error: 'Failed to upload logo: ' + error.message 
+        });
     }
 });
 
 // ==================== GET LOGO ====================
 router.get('/get-logo', async (req, res) => {
     try {
-        const logoPath = path.join(__dirname, '../public/logo-config.json');
+        const configPath = path.join(__dirname, '../logo-config.json');
         
-        if (fs.existsSync(logoPath)) {
-            const config = JSON.parse(fs.readFileSync(logoPath, 'utf8'));
-            // Check if file still exists
-            const filePath = path.join(__dirname, '../public', config.logoUrl);
+        if (fs.existsSync(configPath)) {
+            const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            
+            // Check if the actual file exists
+            const filePath = path.join(__dirname, '..', config.logoUrl);
             if (fs.existsSync(filePath)) {
+                console.log('✅ Logo found:', config.logoUrl);
                 return res.json({ 
                     success: true, 
                     logoUrl: config.logoUrl,
                     updatedAt: config.updatedAt
                 });
+            } else {
+                console.log('⚠️ Logo file missing, but config exists');
             }
         }
         
-        // Default logo (text-based fallback)
+        // No logo found
         res.json({ 
             success: true, 
             logoUrl: null,
-            fallback: true,
             message: 'No custom logo uploaded'
         });
 
@@ -98,30 +117,45 @@ router.get('/get-logo', async (req, res) => {
 });
 
 // ==================== DELETE LOGO ====================
-router.delete('/delete-logo', protect, async (req, res) => {
+router.delete('/delete-logo', async (req, res) => {
     try {
-        const logoPath = path.join(__dirname, '../public/logo-config.json');
+        const configPath = path.join(__dirname, '../logo-config.json');
+        let deleted = false;
         
-        if (fs.existsSync(logoPath)) {
-            const config = JSON.parse(fs.readFileSync(logoPath, 'utf8'));
+        if (fs.existsSync(configPath)) {
+            const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+            
             // Delete the actual file
-            const filePath = path.join(__dirname, '../public', config.logoUrl);
+            const filePath = path.join(__dirname, '..', config.logoUrl);
             if (fs.existsSync(filePath)) {
                 fs.unlinkSync(filePath);
+                deleted = true;
+                console.log('🗑️ Logo file deleted');
             }
+            
             // Delete config
-            fs.unlinkSync(logoPath);
+            fs.unlinkSync(configPath);
+            console.log('🗑️ Logo config deleted');
         }
 
         res.json({ 
             success: true, 
-            message: 'Logo deleted successfully'
+            message: 'Logo deleted successfully',
+            deleted: deleted
         });
 
     } catch (error) {
         console.error('Delete logo error:', error);
-        res.status(500).json({ error: 'Failed to delete logo' });
+        res.status(500).json({ 
+            success: false, 
+            error: 'Failed to delete logo: ' + error.message 
+        });
     }
 });
+
+// ==================== SERVE LOGO STATICALLY ====================
+// This is important - serve the uploads folder as static files
+// Add this to your server.js:
+// app.use('/uploads', express.static(path.join(__dirname, 'public/uploads')));
 
 module.exports = router;
