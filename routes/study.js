@@ -8,14 +8,20 @@ router.get('/questions/:topicId', async (req, res) => {
     try {
         const { topicId } = req.params;
         const questions = await StudyQuestion.find({ topicId, isActive: true })
-            .select('-__v')
+            .select('-__v -createdBy -createdAt -updatedAt')
             .sort({ createdAt: 1 });
         
         res.json({
             success: true,
             topicId,
             count: questions.length,
-            questions
+            questions: questions.map(q => ({
+                _id: q._id,
+                question: q.question,
+                options: q.options,
+                correct: q.correct,
+                explanation: q.explanation
+            }))
         });
     } catch (error) {
         console.error('Get questions error:', error);
@@ -28,14 +34,20 @@ router.get('/questions/course/:courseId', async (req, res) => {
     try {
         const { courseId } = req.params;
         const questions = await StudyQuestion.find({ courseId, isActive: true })
-            .select('-__v')
+            .select('-__v -createdBy')
             .sort({ topicId: 1, createdAt: 1 });
         
         // Group by topic
         const grouped = {};
         questions.forEach(q => {
             if (!grouped[q.topicId]) grouped[q.topicId] = [];
-            grouped[q.topicId].push(q);
+            grouped[q.topicId].push({
+                _id: q._id,
+                question: q.question,
+                options: q.options,
+                correct: q.correct,
+                explanation: q.explanation
+            });
         });
         
         res.json({
@@ -44,7 +56,14 @@ router.get('/questions/course/:courseId', async (req, res) => {
             total: questions.length,
             topics: Object.keys(grouped).length,
             grouped,
-            questions
+            questions: questions.map(q => ({
+                _id: q._id,
+                topicId: q.topicId,
+                question: q.question,
+                options: q.options,
+                correct: q.correct,
+                explanation: q.explanation
+            }))
         });
     } catch (error) {
         console.error('Get course questions error:', error);
@@ -69,6 +88,20 @@ router.post('/questions', protect, async (req, res) => {
             return res.status(400).json({ error: 'Correct option must be 0-3' });
         }
         
+        // Check for duplicate
+        const existing = await StudyQuestion.findOne({
+            courseId,
+            topicId,
+            question: question.trim()
+        });
+        
+        if (existing) {
+            return res.status(409).json({ 
+                error: 'Question already exists for this topic',
+                existing: existing._id
+            });
+        }
+        
         const studyQuestion = new StudyQuestion({
             courseId,
             topicId,
@@ -84,7 +117,13 @@ router.post('/questions', protect, async (req, res) => {
         
         res.status(201).json({
             success: true,
-            question: studyQuestion,
+            question: {
+                _id: studyQuestion._id,
+                question: studyQuestion.question,
+                options: studyQuestion.options,
+                correct: studyQuestion.correct,
+                explanation: studyQuestion.explanation
+            },
             message: 'Question added successfully!'
         });
     } catch (error) {
@@ -202,7 +241,13 @@ router.put('/questions/:id', protect, async (req, res) => {
         
         res.json({
             success: true,
-            question: q,
+            question: {
+                _id: q._id,
+                question: q.question,
+                options: q.options,
+                correct: q.correct,
+                explanation: q.explanation
+            },
             message: 'Question updated successfully!'
         });
     } catch (error) {
