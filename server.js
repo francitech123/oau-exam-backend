@@ -38,6 +38,7 @@ const adminPagesRoutes = require('./routes/adminPages');
 const paymentRoutes = require('./routes/payment');
 const accessRoutes = require('./routes/access');
 const couponRoutes = require('./routes/coupons');
+const studyRoutes = require('./routes/study');
 const logoRoutes = require('./routes/logo');
 const aiGroqRoutes = require('./routes/ai-groq');
 
@@ -107,6 +108,7 @@ app.use('/api/admin-pages', adminPagesRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/access', accessRoutes);
 app.use('/api/logo', logoRoutes);
+app.use('/api/study', studyRoutes);
 app.use('/api/coupons', couponRoutes);
 app.use('/api/ai', aiGroqRoutes); // Note: This may conflict with /api/ai above
 
