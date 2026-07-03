@@ -87,7 +87,6 @@ router.post('/questions', protect, async (req, res) => {
             return res.status(400).json({ error: 'Correct option must be 0-3' });
         }
         
-        // Check for duplicate
         const existing = await StudyQuestion.findOne({
             courseId,
             topicId,
@@ -131,30 +130,53 @@ router.post('/questions', protect, async (req, res) => {
     }
 });
 
-// ==================== BULK UPLOAD QUESTIONS ====================
+// ==================== BULK UPLOAD QUESTIONS (FIXED) ====================
 router.post('/questions/bulk', protect, async (req, res) => {
     try {
         const { courseId, topicId, questions } = req.body;
         
-        console.log('📥 Bulk upload request received:');
-        console.log('  Course ID:', courseId);
-        console.log('  Topic ID:', topicId);
-        console.log('  Questions count:', questions ? questions.length : 0);
+        console.log('📥 Bulk upload request:');
+        console.log('  Course:', courseId);
+        console.log('  Topic:', topicId);
+        console.log('  Questions:', questions ? questions.length : 0);
         
+        // Validate required fields
         if (!courseId || !topicId) {
-            return res.status(400).json({ error: 'Course ID and Topic ID are required' });
+            return res.status(400).json({ 
+                success: false,
+                error: 'Course ID and Topic ID are required' 
+            });
         }
         
         if (!Array.isArray(questions) || questions.length === 0) {
-            return res.status(400).json({ error: 'Please provide at least one question' });
+            return res.status(400).json({ 
+                success: false,
+                error: 'Please provide at least one question' 
+            });
         }
         
-        // Validate all questions first
+        // Limit batch size
+        if (questions.length > 100) {
+            return res.status(400).json({
+                success: false,
+                error: `Too many questions (${questions.length}). Maximum 100 per batch.`
+            });
+        }
+        
+        // Validate each question
         const validationErrors = [];
         questions.forEach((q, i) => {
-            if (!q.question) validationErrors.push(`Question ${i+1}: Missing question text`);
+            if (!q.question || q.question.trim().length < 2) {
+                validationErrors.push(`Question ${i+1}: Missing or too short question text`);
+            }
             if (!Array.isArray(q.options) || q.options.length !== 4) {
                 validationErrors.push(`Question ${i+1}: Must have exactly 4 options`);
+            } else {
+                q.options.forEach((opt, j) => {
+                    if (!opt || opt.trim().length === 0) {
+                        validationErrors.push(`Question ${i+1}: Option ${j+1} is empty`);
+                    }
+                });
             }
             if (q.correct === undefined || q.correct === null || q.correct < 0 || q.correct > 3) {
                 validationErrors.push(`Question ${i+1}: Correct option must be 0-3`);
@@ -162,12 +184,14 @@ router.post('/questions/bulk', protect, async (req, res) => {
         });
         
         if (validationErrors.length > 0) {
-            return res.status(400).json({ 
+            return res.status(400).json({
+                success: false,
                 error: 'Validation errors',
                 errors: validationErrors.slice(0, 10)
             });
         }
         
+        // Process questions
         let added = 0;
         let updated = 0;
         let failed = 0;
@@ -207,7 +231,7 @@ router.post('/questions/bulk', protect, async (req, res) => {
                 }
             } catch(e) {
                 failed++;
-                errors.push(`Error: ${e.message}`);
+                errors.push(`Error on question: ${e.message}`);
             }
         }
         
@@ -224,9 +248,13 @@ router.post('/questions/bulk', protect, async (req, res) => {
             errors: errors.slice(0, 10),
             message: `✅ Added ${added}, Updated ${updated}, Failed ${failed}`
         });
+        
     } catch (error) {
         console.error('Bulk upload error:', error);
-        res.status(500).json({ error: 'Failed to upload questions: ' + error.message });
+        res.status(500).json({ 
+            success: false,
+            error: 'Failed to upload questions: ' + error.message 
+        });
     }
 });
 
