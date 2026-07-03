@@ -37,7 +37,6 @@ router.get('/questions/course/:courseId', async (req, res) => {
             .select('-__v -createdBy')
             .sort({ topicId: 1, createdAt: 1 });
         
-        // Group by topic
         const grouped = {};
         questions.forEach(q => {
             if (!grouped[q.topicId]) grouped[q.topicId] = [];
@@ -137,12 +136,36 @@ router.post('/questions/bulk', protect, async (req, res) => {
     try {
         const { courseId, topicId, questions } = req.body;
         
+        console.log('📥 Bulk upload request received:');
+        console.log('  Course ID:', courseId);
+        console.log('  Topic ID:', topicId);
+        console.log('  Questions count:', questions ? questions.length : 0);
+        
         if (!courseId || !topicId) {
             return res.status(400).json({ error: 'Course ID and Topic ID are required' });
         }
         
         if (!Array.isArray(questions) || questions.length === 0) {
             return res.status(400).json({ error: 'Please provide at least one question' });
+        }
+        
+        // Validate all questions first
+        const validationErrors = [];
+        questions.forEach((q, i) => {
+            if (!q.question) validationErrors.push(`Question ${i+1}: Missing question text`);
+            if (!Array.isArray(q.options) || q.options.length !== 4) {
+                validationErrors.push(`Question ${i+1}: Must have exactly 4 options`);
+            }
+            if (q.correct === undefined || q.correct === null || q.correct < 0 || q.correct > 3) {
+                validationErrors.push(`Question ${i+1}: Correct option must be 0-3`);
+            }
+        });
+        
+        if (validationErrors.length > 0) {
+            return res.status(400).json({ 
+                error: 'Validation errors',
+                errors: validationErrors.slice(0, 10)
+            });
         }
         
         let added = 0;
@@ -152,20 +175,7 @@ router.post('/questions/bulk', protect, async (req, res) => {
         
         for (const q of questions) {
             try {
-                // Validate
-                if (!q.question) { failed++; errors.push('Missing question text'); continue; }
-                if (!Array.isArray(q.options) || q.options.length !== 4) { 
-                    failed++; 
-                    errors.push(`Question "${q.question.substring(0, 30)}..." has invalid options`); 
-                    continue; 
-                }
-                if (q.correct === undefined || q.correct < 0 || q.correct > 3) { 
-                    failed++; 
-                    errors.push(`Question "${q.question.substring(0, 30)}..." has invalid correct option`); 
-                    continue; 
-                }
-                
-                // Check if question already exists (by exact text match)
+                // Check if question already exists
                 const existing = await StudyQuestion.findOne({
                     courseId,
                     topicId,
@@ -200,6 +210,8 @@ router.post('/questions/bulk', protect, async (req, res) => {
                 errors.push(`Error: ${e.message}`);
             }
         }
+        
+        console.log(`✅ Bulk upload complete: Added ${added}, Updated ${updated}, Failed ${failed}`);
         
         res.json({
             success: true,
