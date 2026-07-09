@@ -39,7 +39,7 @@ router.post('/register', async (req, res) => {
         if (existingUser) return res.status(400).json({ error: 'Username already exists' });
 
         if (email) {
-            const existingEmail = await User.findOne({ email: email.toLowerCase() });
+            const existingEmail = await User.findOne({ email: { $regex: new RegExp('^' + email.toLowerCase() + '$', 'i') } });
             if (existingEmail) return res.status(400).json({ error: 'Email already registered' });
         }
 
@@ -184,11 +184,13 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN - FIXED EMAIL LOGIN ====================
+// ==================== LOGIN - FIXED WITH CASE-INSENSITIVE EMAIL ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password } = req.body;
         const loginValue = username || email;
+
+        console.log('📤 Login attempt with:', { loginValue, hasEmail: !!email, hasUsername: !!username });
 
         if (!loginValue) {
             return res.status(400).json({ error: 'Please provide username/email' });
@@ -202,23 +204,31 @@ router.post('/login', async (req, res) => {
         
         // Check if loginValue is an email (contains @)
         if (loginValue.includes('@')) {
-            // Search by email
-            user = await User.findOne({ email: loginValue.toLowerCase() });
+            console.log('🔍 Searching by email:', loginValue.toLowerCase());
+            // Search by email with case-insensitive regex
+            user = await User.findOne({ 
+                email: { $regex: new RegExp('^' + loginValue.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') } 
+            });
         } else {
+            console.log('🔍 Searching by username:', loginValue.toLowerCase());
             // Search by username
             user = await User.findOne({ username: loginValue.toLowerCase() });
         }
 
         if (!user) {
-            console.log('❌ User not found:', loginValue);
+            console.log('❌ User not found for:', loginValue);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
+
+        console.log('✅ User found:', user.username, 'Email:', user.email);
 
         const isMatch = await user.comparePassword(password);
         if (!isMatch) {
             console.log('❌ Password mismatch for:', loginValue);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
+
+        console.log('✅ Password matched for:', user.username);
 
         // Check if premium expired
         if (user.isPremium && user.premiumExpiry && new Date() > new Date(user.premiumExpiry)) {
@@ -277,7 +287,6 @@ router.post('/login', async (req, res) => {
 
 // ==================== VERIFY LOGIN (Deprecated - kept for compatibility) ====================
 router.post('/verify-login', async (req, res) => {
-    // This endpoint is deprecated - direct login now works
     res.status(410).json({ 
         error: 'This endpoint is deprecated. Please use /login directly.',
         code: 'DEPRECATED'
