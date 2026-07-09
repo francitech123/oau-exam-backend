@@ -7,20 +7,6 @@ const rateLimit = require('express-rate-limit');
 const path = require('path');
 require('dotenv').config();
 
-// ==================== NOW we can use mongoose (after import) ====================
-// Clear Mongoose model cache to force schema reload (optional - only if needed)
-try {
-    if (mongoose.connection && mongoose.connection.models) {
-        delete mongoose.connection.models['User'];
-    }
-    if (mongoose.models) {
-        delete mongoose.models['User'];
-    }
-    console.log('✅ Model cache cleared');
-} catch (err) {
-    console.log('Cache clear skipped:', err.message);
-}
-
 // Import all routes
 const authRoutes = require('./routes/auth');
 const examRoutes = require('./routes/exams');
@@ -64,7 +50,7 @@ app.use(helmet({
     crossOriginResourcePolicy: { policy: "cross-origin" }
 }));
 
-// ==================== CORS - UPDATED WITH ALL URLS ====================
+// ==================== CORS ====================
 app.use(cors({
     origin: [
         'https://oau-exam-cbt-practice.vercel.app',
@@ -85,7 +71,6 @@ app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 // ==================== STATIC FILES ====================
-// Ensure uploads directory exists
 const uploadsPath = path.join(__dirname, 'public/uploads');
 app.use('/uploads', express.static(uploadsPath));
 
@@ -108,7 +93,7 @@ app.use('/api/access', accessRoutes);
 app.use('/api/logo', logoRoutes);
 app.use('/api/study', studyRoutes);
 app.use('/api/coupons', couponRoutes);
-app.use('/api/ai', aiGroqRoutes); // Note: This may conflict with /api/ai above
+app.use('/api/ai', aiGroqRoutes);
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
@@ -160,7 +145,7 @@ app.use((err, req, res, next) => {
     res.status(500).json({ error: 'Internal Server Error', message: err.message });
 });
 
-// ==================== DATABASE CONNECTION WITH MIGRATION ====================
+// ==================== DATABASE CONNECTION ====================
 const connectDB = async () => {
     try {
         if (!process.env.MONGODB_URI) {
@@ -174,57 +159,6 @@ const connectDB = async () => {
             family: 4
         });
         console.log('✅ MongoDB connected successfully');
-
-        // ==================== AUTO-MIGRATION (Safe & Idempotent) ====================
-        try {
-            const db = mongoose.connection.db;
-            if (!db) {
-                console.log('⚠️ No database connection for migration');
-                return;
-            }
-
-            const usersCollection = db.collection('users');
-
-            // 1. Add missing verification fields to ALL users
-            const addResult = await usersCollection.updateMany(
-                { verificationCode: { $exists: false } },
-                { 
-                    $set: { 
-                        verificationCode: '', 
-                        verificationCodeExpiry: null, 
-                        pendingSessionToken: '' 
-                    } 
-                }
-            );
-
-            if (addResult.modifiedCount > 0) {
-                console.log(`✅ Added verification fields to ${addResult.modifiedCount} users`);
-            } else {
-                console.log('✅ All users already have verification fields');
-            }
-
-            // 2. Clear all existing sessions so users can login directly
-            const clearResult = await usersCollection.updateMany(
-                { sessionToken: { $ne: '' } },
-                { 
-                    $set: { 
-                        sessionToken: '', 
-                        sessionExpiry: null,
-                        verificationCode: '',
-                        verificationCodeExpiry: null,
-                        pendingSessionToken: ''
-                    } 
-                }
-            );
-
-            if (clearResult.modifiedCount > 0) {
-                console.log(`✅ Cleared ${clearResult.modifiedCount} active sessions`);
-            }
-
-        } catch (migrationError) {
-            console.log('⚠️ Migration note:', migrationError.message);
-        }
-        // ==================== END MIGRATION ====================
 
         mongoose.connection.on('error', (err) => {
             console.error('❌ MongoDB connection error:', err.message);
