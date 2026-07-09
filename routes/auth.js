@@ -184,7 +184,7 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN - REMOVED DEVICE VERIFICATION ====================
+// ==================== LOGIN - FIXED EMAIL LOGIN ====================
 router.post('/login', async (req, res) => {
     try {
         const { username, email, password } = req.body;
@@ -199,18 +199,24 @@ router.post('/login', async (req, res) => {
         }
 
         let user;
-        if (username) {
-            user = await User.findOne({ username: username.toLowerCase() });
-        } else if (email) {
-            user = await User.findOne({ email: email.toLowerCase() });
+        
+        // Check if loginValue is an email (contains @)
+        if (loginValue.includes('@')) {
+            // Search by email
+            user = await User.findOne({ email: loginValue.toLowerCase() });
+        } else {
+            // Search by username
+            user = await User.findOne({ username: loginValue.toLowerCase() });
         }
 
         if (!user) {
+            console.log('❌ User not found:', loginValue);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
         const isMatch = await user.comparePassword(password);
         if (!isMatch) {
+            console.log('❌ Password mismatch for:', loginValue);
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
@@ -222,7 +228,7 @@ router.post('/login', async (req, res) => {
             await user.save();
         }
 
-        // Always create a new session token on login (no device verification)
+        // Always create a new session token on login
         const sessionToken = crypto.randomBytes(32).toString('hex');
         const sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
@@ -238,6 +244,8 @@ router.post('/login', async (req, res) => {
 
         const token = generateToken(user._id, sessionToken);
         const isPremiumActive = user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry);
+
+        console.log('✅ Login successful:', user.username);
 
         res.json({
             success: true,
@@ -267,8 +275,7 @@ router.post('/login', async (req, res) => {
     }
 });
 
-// ==================== REMOVE VERIFY LOGIN ENDPOINT ====================
-// The /verify-login endpoint is no longer needed, but keeping it for backward compatibility
+// ==================== VERIFY LOGIN (Deprecated - kept for compatibility) ====================
 router.post('/verify-login', async (req, res) => {
     // This endpoint is deprecated - direct login now works
     res.status(410).json({ 
