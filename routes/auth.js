@@ -184,17 +184,17 @@ router.post('/register', async (req, res) => {
     }
 });
 
-// ==================== LOGIN ====================
+// ==================== LOGIN - REMOVED DEVICE VERIFICATION ====================
 router.post('/login', async (req, res) => {
     try {
-        const { username, email, password, deviceInfo, resendVerification } = req.body;
+        const { username, email, password } = req.body;
         const loginValue = username || email;
 
         if (!loginValue) {
             return res.status(400).json({ error: 'Please provide username/email' });
         }
         
-        if (!password && !resendVerification) {
+        if (!password) {
             return res.status(400).json({ error: 'Please provide password' });
         }
 
@@ -209,24 +209,12 @@ router.post('/login', async (req, res) => {
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
-        if (resendVerification) {
-            if (!user.pendingSessionToken || !user.verificationCode) {
-                return res.status(400).json({ error: 'No pending verification' });
-            }
-            
-            const newCode = Math.floor(100000 + Math.random() * 900000).toString();
-            user.verificationCode = newCode;
-            user.verificationCodeExpiry = new Date(Date.now() + 10 * 60 * 1000);
-            await user.save();
-
-            return res.json({ success: true, message: 'New verification code sent.' });
-        }
-
         const isMatch = await user.comparePassword(password);
         if (!isMatch) {
             return res.status(401).json({ error: 'Invalid credentials' });
         }
 
+        // Check if premium expired
         if (user.isPremium && user.premiumExpiry && new Date() > new Date(user.premiumExpiry)) {
             user.isPremium = false;
             user.premiumPlan = '';
@@ -234,114 +222,17 @@ router.post('/login', async (req, res) => {
             await user.save();
         }
 
-        user = await User.findById(user._id);
-
-        const hasActiveSession = user.sessionToken && user.sessionToken !== '';
-
-        if (!hasActiveSession) {
-            const sessionToken = crypto.randomBytes(32).toString('hex');
-            const sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
-
-            user.sessionToken = sessionToken;
-            user.sessionExpiry = sessionExpiry;
-            user.verificationCode = '';
-            user.verificationCodeExpiry = null;
-            user.pendingSessionToken = '';
-            user.lastActive = new Date();
-            user.lastLogin = new Date();
-
-            await user.save();
-
-            const token = generateToken(user._id, sessionToken);
-            const isPremiumActive = user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry);
-
-            return res.json({
-                success: true,
-                token,
-                user: {
-                    id: user._id,
-                    fullName: user.fullName,
-                    username: user.username,
-                    email: user.email,
-                    faculty: user.faculty,
-                    department: user.department,
-                    level: user.level,
-                    isAdmin: user.isAdmin || false,
-                    isPremium: isPremiumActive,
-                    premiumPlan: isPremiumActive ? (user.premiumPlan || 'semester') : 'free',
-                    premiumExpiry: user.premiumExpiry,
-                    daysLeft: isPremiumActive && user.premiumExpiry ? Math.ceil((new Date(user.premiumExpiry) - new Date()) / (1000 * 60 * 60 * 24)) : 0,
-                    referralLink: user.referralLink || '',
-                    preferences: user.preferences || {},
-                    createdAt: user.createdAt
-                }
-            });
-        }
-
-        // Active session exists - require verification
-        const verificationCode = Math.floor(100000 + Math.random() * 900000).toString();
-        const verificationCodeExpiry = new Date(Date.now() + 10 * 60 * 1000);
-        const pendingSessionToken = crypto.randomBytes(32).toString('hex');
-
-        user.verificationCode = verificationCode;
-        user.verificationCodeExpiry = verificationCodeExpiry;
-        user.pendingSessionToken = pendingSessionToken;
-        await user.save();
-
-        res.status(403).json({
-            success: false,
-            requiresVerification: true,
-            message: 'Verification code sent.',
-            pendingSessionToken: pendingSessionToken,
-            username: user.username
-        });
-
-    } catch (error) {
-        console.error('❌ Login error:', error);
-        res.status(500).json({ error: 'Login failed. Please try again.' });
-    }
-});
-
-// ==================== VERIFY LOGIN CODE ====================
-router.post('/verify-login', async (req, res) => {
-    try {
-        const { username, verificationCode, pendingSessionToken } = req.body;
-
-        if (!username || !verificationCode || !pendingSessionToken) {
-            return res.status(400).json({ error: 'Missing required fields' });
-        }
-
-        const user = await User.findOne({ username: username.toLowerCase() });
-        if (!user) {
-            return res.status(401).json({ error: 'User not found' });
-        }
-
-        if (String(user.verificationCode) !== String(verificationCode)) {
-            return res.status(401).json({ error: 'Invalid verification code' });
-        }
-
-        if (user.verificationCodeExpiry && new Date() > new Date(user.verificationCodeExpiry)) {
-            user.verificationCode = '';
-            user.verificationCodeExpiry = null;
-            user.pendingSessionToken = '';
-            await user.save();
-            return res.status(401).json({ error: 'Verification code expired' });
-        }
-
-        if (user.pendingSessionToken !== pendingSessionToken) {
-            return res.status(401).json({ error: 'Session expired' });
-        }
-
-        const sessionToken = pendingSessionToken;
+        // Always create a new session token on login (no device verification)
+        const sessionToken = crypto.randomBytes(32).toString('hex');
         const sessionExpiry = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
 
-        user.verificationCode = '';
-        user.verificationCodeExpiry = null;
-        user.pendingSessionToken = '';
         user.sessionToken = sessionToken;
         user.sessionExpiry = sessionExpiry;
         user.lastActive = new Date();
         user.lastLogin = new Date();
+        user.verificationCode = '';
+        user.verificationCodeExpiry = null;
+        user.pendingSessionToken = '';
 
         await user.save();
 
@@ -371,9 +262,19 @@ router.post('/verify-login', async (req, res) => {
         });
 
     } catch (error) {
-        console.error('❌ Verify login error:', error);
-        res.status(500).json({ error: 'Verification failed' });
+        console.error('❌ Login error:', error);
+        res.status(500).json({ error: 'Login failed. Please try again.' });
     }
+});
+
+// ==================== REMOVE VERIFY LOGIN ENDPOINT ====================
+// The /verify-login endpoint is no longer needed, but keeping it for backward compatibility
+router.post('/verify-login', async (req, res) => {
+    // This endpoint is deprecated - direct login now works
+    res.status(410).json({ 
+        error: 'This endpoint is deprecated. Please use /login directly.',
+        code: 'DEPRECATED'
+    });
 });
 
 // ==================== LOGOUT ====================
