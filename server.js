@@ -26,7 +26,7 @@ const accessRoutes = require('./routes/access');
 const couponRoutes = require('./routes/coupons');
 const studyRoutes = require('./routes/study');
 const logoRoutes = require('./routes/logo');
-const aiGroqRoutes = require('./routes/ai-groq');
+const aiGroqRoutes = require('./routes/ai');
 
 const app = express();
 
@@ -93,7 +93,7 @@ app.use('/api/access', accessRoutes);
 app.use('/api/logo', logoRoutes);
 app.use('/api/study', studyRoutes);
 app.use('/api/coupons', couponRoutes);
-app.use('/api/ai', aiGroqRoutes);
+app.use('/api/ai', aiRoutes);
 
 // ==================== HEALTH CHECK ====================
 app.get('/api/health', (req, res) => {
