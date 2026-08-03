@@ -17,13 +17,13 @@ const TAVILY_API_KEY = process.env.TAVILY_API_KEY;
 
 // ==================== ALL MISTRAL MODELS ====================
 const MISTRAL_MODELS = {
-    reasoning: "mistral-large-2512",      // Best for complex reasoning (250K tokens/min)
-    fast: "ministral-8b-2512",             // Fast general (625K tokens/min, 3.13 req/sec)
-    ultraFast: "ministral-3b-2512",        // Ultra-fast (1.3M tokens/min, 12.5 req/sec)
-    vision: "pixtral-large-latest",        // Vision model for images and PDFs
-    embedding: "mistral-embed-2312",       // Embeddings (20M tokens/min)
-    code: "codestral-2508",                // Code generation (625K tokens/min)
-    moderation1: "mistral-moderation-2411", // Content moderation
+    reasoning: "mistral-large-2512",
+    fast: "ministral-8b-2512",
+    ultraFast: "ministral-3b-2512",
+    vision: "pixtral-large-latest",
+    embedding: "mistral-embed-2312",
+    code: "codestral-2508",
+    moderation1: "mistral-moderation-2411",
     moderation2: "mistral-moderation-2603",
     small1: "mistral-small-2506",
     small2: "mistral-small-2603",
@@ -42,12 +42,13 @@ const GROQ_MODELS = {
 };
 
 // ==================== PLATFORM KNOWLEDGE CONTEXT ====================
-const PLATFORM_CONTEXT = `You are an AI Study Tutor for OAU Exam CBT Practice, a comprehensive exam preparation platform for Obafemi Awolowo University (OAU) students.
+const PLATFORM_CONTEXT = `You are an AI Study Tutor for OAU CBE Practice, a comprehensive exam preparation platform for Obafemi Awolowo University (OAU) students.
 
 PLATFORM DETAILS:
-- Name: OAU Exam CBT Practice
+- Name: OAU CBE Practice
 - Built by: FrancisTech (contact: francistech123@gmail.com)
-- Website: https://oau-exam-cbt-practice.vercel.app
+- Website: https://francistech.edgeone.app
+- Download APK: https://francistech.edgeone.app
 
 CAPABILITIES:
 - Analyze images, PDFs, documents, audio (transcribed), video (transcribed)
@@ -66,39 +67,6 @@ FORMATTING RULES:
 - When analyzing images/PDFs, extract all text and explain clearly
 
 If user asks about platform features, pricing, or courses, provide accurate information from above.`;
-
-// ==================== PREMIUM CHECK MIDDLEWARE ====================
-async function checkPremiumAccess(req, res, next) {
-    try {
-        const user = await User.findById(req.user._id)
-            .select('isPremium premiumExpiry paymentStatus paymentExpiry planType premiumExpiresAt isAdmin');
-
-        if (!user) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-
-        const isPremiumActive = 
-            user.isAdmin ||
-            (user.paymentStatus === 'active' && user.paymentExpiry && new Date() < new Date(user.paymentExpiry)) ||
-            (user.isPremium && user.premiumExpiry && new Date() < new Date(user.premiumExpiry)) ||
-            ((user.planType === 'premium' || user.planType === 'trial') && user.premiumExpiresAt && new Date() < new Date(user.premiumExpiresAt));
-
-        if (!isPremiumActive) {
-            return res.status(403).json({ 
-                error: 'Premium subscription required',
-                message: 'The AI Tutor is a premium feature. Upgrade to Premium (₦2,000/semester or ₦3,500/session) for unlimited access.',
-                code: 'PREMIUM_REQUIRED',
-                upgradeUrl: '/payment'
-            });
-        }
-
-        req.isPremium = true;
-        next();
-    } catch (error) {
-        console.error('Premium check error:', error);
-        res.status(500).json({ error: 'Failed to verify premium status' });
-    }
-}
 
 // ==================== IN-MEMORY CHAT HISTORY ====================
 const chatHistory = {};
@@ -148,7 +116,7 @@ function callMistralTextAPI(messages, apiKey, model) {
                 }
             });
         });
-        
+
         req.on('error', reject);
         req.write(data);
         req.end();
@@ -204,7 +172,7 @@ function callMistralVisionAPI(fileBase64, mimeType, userQuestion, apiKey) {
     return new Promise((resolve, reject) => {
         let fileType = 'image_url';
         let fileField = 'image_url';
-        
+
         if (mimeType === 'application/pdf') {
             fileType = 'document_url';
             fileField = 'document_url';
@@ -215,9 +183,9 @@ function callMistralVisionAPI(fileBase64, mimeType, userQuestion, apiKey) {
             reject(new Error(`Unsupported file type for vision: ${mimeType}`));
             return;
         }
-        
+
         const prompt = `${PLATFORM_CONTEXT}\n\nAnalyze this file carefully. ${userQuestion || 'What is in this file? Extract and explain the content. If it contains questions, solve them step-by-step. If it contains math, use LaTeX formatting.'}`;
-        
+
         const data = JSON.stringify({
             model: MISTRAL_MODELS.vision,
             messages: [
@@ -261,7 +229,7 @@ function callMistralVisionAPI(fileBase64, mimeType, userQuestion, apiKey) {
                 }
             });
         });
-        
+
         req.on('error', reject);
         req.write(data);
         req.end();
@@ -280,7 +248,7 @@ async function transcribeAudio(audioBuffer, mimeType) {
         body += `\r\n--${boundary}\r\n`;
         body += `Content-Disposition: form-data; name="model"\r\n\r\nwhisper-large-v3-turbo\r\n`;
         body += `--${boundary}--\r\n`;
-        
+
         const options = {
             hostname: 'api.groq.com',
             path: '/openai/v1/audio/transcriptions',
@@ -291,7 +259,7 @@ async function transcribeAudio(audioBuffer, mimeType) {
                 'Content-Length': Buffer.byteLength(body, 'binary')
             }
         };
-        
+
         const req = https.request(options, (res) => {
             let responseData = '';
             res.on('data', (chunk) => { responseData += chunk; });
@@ -321,7 +289,7 @@ async function searchWeb(query) {
             reject(new Error('Web search not configured. Add TAVILY_API_KEY to .env'));
             return;
         }
-        
+
         const data = JSON.stringify({
             api_key: TAVILY_API_KEY,
             query: query,
@@ -330,7 +298,7 @@ async function searchWeb(query) {
             include_answer: true,
             include_raw_content: false
         });
-        
+
         const options = {
             hostname: 'api.tavily.com',
             path: '/search',
@@ -340,7 +308,7 @@ async function searchWeb(query) {
                 'Content-Length': Buffer.byteLength(data)
             }
         };
-        
+
         const req = https.request(options, (res) => {
             let responseData = '';
             res.on('data', (chunk) => { responseData += chunk; });
@@ -365,18 +333,18 @@ async function searchWeb(query) {
 // ==================== TEXT PROCESSING WITH FALLBACK (Mistral → Groq) ====================
 async function processWithFallback(messages, thinkMode = false, webSearchResults = null) {
     let systemPrompt = PLATFORM_CONTEXT;
-    
+
     if (webSearchResults) {
         systemPrompt += `\n\nWEB SEARCH RESULTS:\n${webSearchResults}\n\nUse these search results to provide accurate, up-to-date information. Cite sources when possible.`;
     }
-    
+
     if (thinkMode) {
         systemPrompt += `\n\nDEEP REASONING MODE: Provide EXTREMELY detailed step-by-step reasoning. Break down every step, explain your thought process, and be as thorough as possible. Think out loud before giving the final answer.`;
     }
-    
+
     const fullMessages = [{ role: 'system', content: systemPrompt }, ...messages.slice(-15)];
     const errors = [];
-    
+
     // Try Mistral models first (better rate limits)
     if (MISTRAL_API_KEY) {
         const mistralModelsToTry = [
@@ -387,7 +355,7 @@ async function processWithFallback(messages, thinkMode = false, webSearchResults
             MISTRAL_MODELS.small2,
             MISTRAL_MODELS.nemo
         ];
-        
+
         for (const model of mistralModelsToTry) {
             try {
                 console.log(`🔄 Trying Mistral: ${model}...`);
@@ -400,7 +368,7 @@ async function processWithFallback(messages, thinkMode = false, webSearchResults
             }
         }
     }
-    
+
     // Try Groq models as fallback
     if (GROQ_API_KEY) {
         const groqModelsToTry = [
@@ -411,7 +379,7 @@ async function processWithFallback(messages, thinkMode = false, webSearchResults
             GROQ_MODELS.deepseek_r1,
             GROQ_MODELS.gemma2_9b
         ];
-        
+
         for (const model of groqModelsToTry) {
             try {
                 console.log(`🔄 Trying Groq: ${model}...`);
@@ -424,14 +392,14 @@ async function processWithFallback(messages, thinkMode = false, webSearchResults
             }
         }
     }
-    
+
     throw new Error(`All models failed: ${JSON.stringify(errors)}`);
 }
 
 // ==================== TEXT FILE PROCESSING ====================
 function processTextFile(fileBuffer, fileType) {
     let content = fileBuffer.toString('utf-8');
-    
+
     if (fileType === 'application/json') {
         try {
             const json = JSON.parse(content);
@@ -443,27 +411,28 @@ function processTextFile(fileBuffer, fileType) {
         // Strip HTML tags for better analysis
         content = content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').substring(0, 10000);
     }
-    
+
     return content.substring(0, 10000); // Limit to 10k chars
 }
 
 // ==================== EXPRESS ROUTES ====================
 
 // ==================== TEXT CHAT ENDPOINT ====================
-router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
+// ✅ REMOVED premium check - FREE for all users
+router.post('/chat', protect, async (req, res) => {
     try {
         const { message, conversationId, thinkMode, webSearch } = req.body;
-        
+
         if (!message || !message.trim()) {
             return res.status(400).json({ error: 'Message is required' });
         }
 
         const convId = conversationId || req.user._id.toString();
         const history = getUserHistory(convId);
-        
+
         let context = message;
         let searchResults = null;
-        
+
         // Add web search results if requested
         if (webSearch && TAVILY_API_KEY) {
             try {
@@ -482,18 +451,18 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
         }
 
         history.push({ role: 'user', content: context });
-        
+
         console.log(`🤖 Chat request - ThinkMode: ${thinkMode}, WebSearch: ${webSearch}`);
-        
+
         const { response, modelUsed, provider } = await processWithFallback(history, thinkMode, searchResults);
-        
+
         history.push({ role: 'assistant', content: response });
-        
+
         // Keep only last 50 messages per conversation
         if (history.length > 50) {
             history.splice(0, history.length - 50);
         }
-        
+
         res.json({ 
             success: true, 
             response: response, 
@@ -502,7 +471,7 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
             provider: provider,
             webSearchUsed: webSearch && !!searchResults
         });
-        
+
     } catch (error) {
         console.error('AI chat error:', error.message);
         res.status(500).json({ error: 'Failed to get AI response. Please try again.' });
@@ -510,40 +479,38 @@ router.post('/chat', protect, checkPremiumAccess, async (req, res) => {
 });
 
 // ==================== MULTI-MODAL FILE ANALYSIS ENDPOINT ====================
-router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), async (req, res) => {
+// ✅ REMOVED premium check - FREE for all users
+router.post('/analyze', protect, upload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No file uploaded' });
         }
-        
+
         const { question, thinkMode } = req.body;
         const fileBuffer = req.file.buffer;
         const mimeType = req.file.mimetype;
         const fileName = req.file.originalname;
-        
+
         let analysis = '';
         let provider = '';
         let modelUsed = '';
-        
+
         console.log(`📁 File analysis request - Type: ${mimeType}, Name: ${fileName}`);
-        
+
         // Handle different file types
         if (mimeType.includes('image/')) {
-            // Images - use Mistral Vision
             const fileBase64 = fileBuffer.toString('base64');
             analysis = await callMistralVisionAPI(fileBase64, mimeType, question || 'Analyze this image', MISTRAL_API_KEY);
             provider = 'Mistral Pixtral';
             modelUsed = MISTRAL_MODELS.vision;
-            
+
         } else if (mimeType === 'application/pdf') {
-            // PDFs - use Mistral Vision
             const fileBase64 = fileBuffer.toString('base64');
             analysis = await callMistralVisionAPI(fileBase64, mimeType, question || 'Analyze this PDF document', MISTRAL_API_KEY);
             provider = 'Mistral Pixtral';
             modelUsed = MISTRAL_MODELS.vision;
-            
+
         } else if (mimeType.includes('audio/')) {
-            // Audio files - transcribe with Whisper
             const transcription = await transcribeAudio(fileBuffer, mimeType);
             const prompt = question || 'Summarize this audio transcription and provide key insights';
             const messages = [{ role: 'user', content: `Audio transcription: ${transcription}\n\n${prompt}` }];
@@ -551,18 +518,16 @@ router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), asyn
             analysis = result.response;
             provider = result.provider;
             modelUsed = result.modelUsed;
-            
+
         } else if (mimeType.includes('video/')) {
-            // Video files - extract metadata (full video analysis would require more processing)
             analysis = `Video file: ${fileName}\nSize: ${(fileBuffer.length / 1024 / 1024).toFixed(2)} MB\nType: ${mimeType}\n\nFor detailed video analysis, please provide a transcript or describe the video content. ${question || ''}`;
             const messages = [{ role: 'user', content: analysis }];
             const result = await processWithFallback(messages, thinkMode);
             analysis = result.response;
             provider = result.provider;
             modelUsed = result.modelUsed;
-            
+
         } else if (mimeType.includes('text/') || mimeType === 'application/json' || mimeType === 'text/html') {
-            // Text files, JSON, HTML - extract content
             const fileContent = processTextFile(fileBuffer, mimeType);
             const prompt = question || 'Analyze this text file and provide key insights, summary, and answer any questions based on its content.';
             const messages = [{ role: 'user', content: `File content:\n${fileContent}\n\n${prompt}` }];
@@ -570,9 +535,8 @@ router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), asyn
             analysis = result.response;
             provider = result.provider;
             modelUsed = result.modelUsed;
-            
+
         } else {
-            // Unsupported file types
             analysis = `File type ${mimeType} received but not fully supported yet. ${question || 'Please describe what you need help with.'}`;
             const messages = [{ role: 'user', content: analysis }];
             const result = await processWithFallback(messages, thinkMode);
@@ -580,7 +544,7 @@ router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), asyn
             provider = result.provider;
             modelUsed = result.modelUsed;
         }
-        
+
         res.json({ 
             success: true, 
             analysis: analysis,
@@ -589,7 +553,7 @@ router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), asyn
             provider: provider,
             modelUsed: modelUsed
         });
-        
+
     } catch (error) {
         console.error('File analysis error:', error.message);
         res.status(500).json({ error: 'Failed to analyze file: ' + error.message });
@@ -597,30 +561,31 @@ router.post('/analyze', protect, checkPremiumAccess, upload.single('file'), asyn
 });
 
 // ==================== AUDIO TRANSCRIPTION DIRECT ENDPOINT ====================
-router.post('/transcribe', protect, checkPremiumAccess, upload.single('audio'), async (req, res) => {
+// ✅ REMOVED premium check - FREE for all users
+router.post('/transcribe', protect, upload.single('audio'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ error: 'No audio file provided' });
         }
-        
+
         if (!GROQ_API_KEY) {
             return res.status(500).json({ error: 'Audio transcription not configured. Please set GROQ_API_KEY.' });
         }
-        
+
         const fileBuffer = req.file.buffer;
         const mimeType = req.file.mimetype;
-        
+
         console.log(`🎤 Audio transcription request - Type: ${mimeType}`);
-        
+
         const transcription = await transcribeAudio(fileBuffer, mimeType);
-        
+
         res.json({ 
             success: true, 
             transcription: transcription,
             fileName: req.file.originalname,
             fileType: mimeType
         });
-        
+
     } catch (error) {
         console.error('Transcription error:', error.message);
         res.status(500).json({ error: 'Failed to transcribe audio: ' + error.message });
@@ -628,29 +593,30 @@ router.post('/transcribe', protect, checkPremiumAccess, upload.single('audio'), 
 });
 
 // ==================== WEB SEARCH DIRECT ENDPOINT ====================
-router.post('/search', protect, checkPremiumAccess, async (req, res) => {
+// ✅ REMOVED premium check - FREE for all users
+router.post('/search', protect, async (req, res) => {
     try {
         const { query } = req.body;
-        
+
         if (!query) {
             return res.status(400).json({ error: 'Search query is required' });
         }
-        
+
         if (!TAVILY_API_KEY) {
             return res.status(500).json({ error: 'Web search not configured. Please set TAVILY_API_KEY.' });
         }
-        
+
         console.log(`🌐 Web search request: ${query}`);
-        
+
         const searchData = await searchWeb(query);
-        
+
         res.json({ 
             success: true, 
             answer: searchData.answer,
             results: searchData.results,
             query: query
         });
-        
+
     } catch (error) {
         console.error('Web search error:', error.message);
         res.status(500).json({ error: 'Failed to perform web search: ' + error.message });
@@ -658,7 +624,8 @@ router.post('/search', protect, checkPremiumAccess, async (req, res) => {
 });
 
 // ==================== CONVERSATION MANAGEMENT ====================
-router.post('/new-conversation', protect, checkPremiumAccess, (req, res) => {
+// ✅ REMOVED premium check from new-conversation - FREE for all users
+router.post('/new-conversation', protect, (req, res) => {
     const userId = req.user._id.toString();
     const convId = userId + '_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
     chatHistory[convId] = [];
@@ -680,7 +647,7 @@ router.get('/conversations', protect, (req, res) => {
             };
         })
         .sort((a, b) => b.createdAt - a.createdAt);
-    
+
     res.json({ success: true, conversations });
 });
 
