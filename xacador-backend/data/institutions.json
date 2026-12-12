@@ -1,0 +1,159 @@
+{
+ "_note": "Starter list only. Complete it from the official NUC, NBTE and NCCE lists. Students can also choose Other and type their institution.",
+ "institutions": [
+  {
+   "institutionId": "oau",
+   "name": "Obafemi Awolowo University",
+   "shortName": "OAU",
+   "type": "university",
+   "state": "Osun"
+  },
+  {
+   "institutionId": "unilag",
+   "name": "University of Lagos",
+   "shortName": "UNILAG",
+   "type": "university",
+   "state": "Lagos"
+  },
+  {
+   "institutionId": "ui",
+   "name": "University of Ibadan",
+   "shortName": "UI",
+   "type": "university",
+   "state": "Oyo"
+  },
+  {
+   "institutionId": "unn",
+   "name": "University of Nigeria, Nsukka",
+   "shortName": "UNN",
+   "type": "university",
+   "state": "Enugu"
+  },
+  {
+   "institutionId": "abu",
+   "name": "Ahmadu Bello University",
+   "shortName": "ABU",
+   "type": "university",
+   "state": "Kaduna"
+  },
+  {
+   "institutionId": "uniben",
+   "name": "University of Benin",
+   "shortName": "UNIBEN",
+   "type": "university",
+   "state": "Edo"
+  },
+  {
+   "institutionId": "unilorin",
+   "name": "University of Ilorin",
+   "shortName": "UNILORIN",
+   "type": "university",
+   "state": "Kwara"
+  },
+  {
+   "institutionId": "futa",
+   "name": "Federal University of Technology, Akure",
+   "shortName": "FUTA",
+   "type": "university",
+   "state": "Ondo"
+  },
+  {
+   "institutionId": "unical",
+   "name": "University of Calabar",
+   "shortName": "UNICAL",
+   "type": "university",
+   "state": "Cross River"
+  },
+  {
+   "institutionId": "uniport",
+   "name": "University of Port Harcourt",
+   "shortName": "UNIPORT",
+   "type": "university",
+   "state": "Rivers"
+  },
+  {
+   "institutionId": "lasu",
+   "name": "Lagos State University",
+   "shortName": "LASU",
+   "type": "university",
+   "state": "Lagos"
+  },
+  {
+   "institutionId": "uniosun",
+   "name": "Osun State University",
+   "shortName": "UNIOSUN",
+   "type": "university",
+   "state": "Osun"
+  },
+  {
+   "institutionId": "covenant",
+   "name": "Covenant University",
+   "shortName": "CU",
+   "type": "university",
+   "state": "Ogun"
+  },
+  {
+   "institutionId": "babcock",
+   "name": "Babcock University",
+   "shortName": "BU",
+   "type": "university",
+   "state": "Ogun"
+  },
+  {
+   "institutionId": "yabatech",
+   "name": "Yaba College of Technology",
+   "shortName": "YABATECH",
+   "type": "polytechnic",
+   "state": "Lagos"
+  },
+  {
+   "institutionId": "fedpoly-ilaro",
+   "name": "Federal Polytechnic Ilaro",
+   "shortName": "FEDPOLYILARO",
+   "type": "polytechnic",
+   "state": "Ogun"
+  },
+  {
+   "institutionId": "kadpoly",
+   "name": "Kaduna Polytechnic",
+   "shortName": "KADPOLY",
+   "type": "polytechnic",
+   "state": "Kaduna"
+  },
+  {
+   "institutionId": "fedpoly-nekede",
+   "name": "Federal Polytechnic Nekede",
+   "shortName": "FPN",
+   "type": "polytechnic",
+   "state": "Imo"
+  },
+  {
+   "institutionId": "ibadanpoly",
+   "name": "The Polytechnic, Ibadan",
+   "shortName": "IBADANPOLY",
+   "type": "polytechnic",
+   "state": "Oyo"
+  },
+  {
+   "institutionId": "fce-akoka",
+   "name": "Federal College of Education (Technical), Akoka",
+   "shortName": "FCET Akoka",
+   "type": "college-of-education",
+   "state": "Lagos"
+  },
+  {
+   "institutionId": "fce-zaria",
+   "name": "Federal College of Education, Zaria",
+   "shortName": "FCE Zaria",
+   "type": "college-of-education",
+   "state": "Kaduna"
+  },
+  {
+   "institutionId": "fce-osiele",
+   "name": "Federal College of Education, Osiele",
+   "shortName": "FCE Osiele",
+   "type": "college-of-education",
+   "state": "Ogun"
+  }
+ ]
+}

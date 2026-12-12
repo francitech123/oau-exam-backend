@@ -1,0 +1,30 @@
+{
+  "name": "xacador-backend",
+  "version": "3.0.0",
+  "description": "Xacador API – free CBT practice for Nigerian university students (CCMAS-based)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js",
+    "build-catalog": "node scripts/build-catalog.js",
+    "add-questions": "node scripts/add-questions.js",
+    "test": "node tests/logic.test.js && node tests/store.test.js"
+  },
+  "engines": { "node": ">=18.0.0" },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "google-auth-library": "^9.4.1",
+    "express": "^4.18.2",
+    "express-rate-limit": "^7.1.5",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "katex": "^0.16.9",
+    "mongoose": "^8.0.0",
+    "multer": "^1.4.5-lts.1"
+  },
+  "devDependencies": { "nodemon": "^3.0.1" },
+  "author": "FrancisTech",
+  "license": "MIT"
+}
